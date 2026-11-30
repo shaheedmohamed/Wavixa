@@ -360,6 +360,58 @@ endpoint must check BOTH `$res->successful()` AND `$engineData['success']`
 before writing a row, and the engine must never emit a participants-stanza
 with zero peer `<to>` nodes on non-self chats.
 
+### Incoming message loss — decrypt failures × socket flaps (2026-11-30)
+
+"Messages exist in WhatsApp but never appear in the CRM" traces to three
+layers, worst-first:
+
+1. **Socket flap × decrypt failure.** When the socket drops, the server
+   flushes its held queue on reconnect — a burst of stanzas whose sessions
+   are already stale (prekey consumed pre-flap, ratchet advanced) fails
+   decrypt, and the `<receipt type="retry">` we fire can't go out because
+   the socket is STILL down (`sendNode` → "Connection Closed"). The stanza
+   was already acked, so the server never resends → **permanent loss**.
+   Fix: `sendRetryRequest` failures now park the stanza in
+   `pendingRetryNodes` (≤200, 30-min TTL) and `flushRetryRequests()` drains
+   it inside `onLoginSuccess` housekeeping with fresh key material. Retry
+   escalation counts live in `retryRequestsSent` and survive queueing.
+
+2. **Poisoned pairwise sessions.** "Key used already or never filled" on a
+   pkmsg = the sender used a one-time prekey we no longer hold (stale
+   bundle — the peer caches fetched bundles for weeks); on `msg` the
+   ratchet diverged (`No matching session` lists every stored attempt).
+   Both heal ONLY via the peer's re-encrypted resend — the retry receipt's
+   `keys` node ships a fresh prekey for exactly this. Never evict
+   `creds.preKeys` below `MAX_STORED_BULK_PREKEYS` — deleting a published
+   key poisons every future pkmsg referencing it.
+
+3. **Ops incidents.** Editing a live controller drops every webhook that
+   hits mid-write (parse error → 500, retried 3× then dropped — 4xx never
+   retries). `whatsapp/message-received` successes on 8088 ≈ 1:1 with the
+   benign 404s on 8089 (each event fans out to both backends; `crm_dev_*`
+   sessions don't exist in the main DB) — use that ratio to spot real
+   8088 losses instead of eyeballing 404 counts.
+
+Own-device echoes (`from`=`<ourLid>:<dev>@lid`, i.e. messages the owner
+sent from their phone app) go through the same retry path — the peer IS
+our own phone, which honors retry receipts from companion devices.
+
+### Dest-JID sanity guard broke group sends (2026-11-30)
+
+A guard added to `CrmController::sendMessage`/`forwardToConversation`
+rejected destination JIDs failing `/^\d+@/` — i.e. "empty user part =
+unreachable". Group JIDs carry a hyphenated user part
+(`NNNN-NNNN@g.us`) so EVERY group send 422'd with
+"عنوان المحادثة غير صالح" while 1:1 sends stayed 200 — 13 rejections
+before it was caught. Validate a JID as non-empty `user@domain`
+(`/^[^@]+@[^@]+$/`), never digits-only:
+`@lid` user parts are digits-only, `@g.us` hyphenated, `@newsletter`/
+`@broadcast` non-numeric.
+
+Related symptom cluster that day: `pm.max_children=5` on the FPM `www`
+pool saturated during the retry storm (`server reached pm.max_children`
+in `php8.5-fpm.log` ≈ Laravel log going silent); raised to 25.
+
 ### WhatsApp Statuses / stories (2026-10-15)
 
 Status updates arrive as ordinary messages addressed to `status@broadcast`

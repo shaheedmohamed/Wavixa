@@ -739,12 +739,14 @@ export class WaClient extends EventEmitter {
         // message is silently lost — the sender sees it delivered, we see nothing.
         if (encNodes.length && !decryptedAny) {
           // One delayed re-attempt — a send that fails during a socket flap
-          // otherwise drops the request (and the message) permanently. The
-          // re-attempt re-bundles our keys in case the first never landed.
+          // otherwise drops the request (and the message) permanently. If
+          // that also fails the node is queued and flushed on the next
+          // reconnect — the backlog push right after a reconnect is exactly
+          // when both pile up together.
           void this.sendRetryRequest(node).catch(() =>
             setTimeout(() => {
-              void this.sendRetryRequest(node, true).catch((err) =>
-                logger.warn({ err, id: node.attrs.id }, 'failed to send retry request'),
+              void this.sendRetryRequest(node, true).catch(() =>
+                this.queueRetryRequest(node),
               );
             }, 2500),
           );
@@ -1203,6 +1205,16 @@ export class WaClient extends EventEmitter {
   /** How many retry requests we sent per message+device (loop guard). */
   private readonly retryRequestsSent = new Map<string, number>();
 
+  /** Stanzas whose retry request failed to send (socket flap) — kept until
+   *  the next reconnect drains them. The backlog flush right after a
+   *  reconnect is exactly when undecryptable stanzas pile up AND when the
+   *  socket is least reliable; without this queue those messages are lost
+   *  permanently — the stanza was already acked, the server won't resend
+   *  it, and the peer never knows we couldn't read it. */
+  private readonly pendingRetryNodes = new Map<string, { node: BinaryNode; at: number }>();
+  private static readonly MAX_PENDING_RETRIES = 200;
+  private static readonly PENDING_RETRY_TTL_MS = 30 * 60 * 1000;
+
   /**
    * We failed to decrypt an incoming message — ask the sender's device to
    * re-encrypt. The receipt carries our registration id and (periodically)
@@ -1407,6 +1419,51 @@ export class WaClient extends EventEmitter {
     logger.info({ msgId, from, count }, 'sent decryption retry request');
   }
 
+  /** Park a stanza whose retry request failed (socket down) — flushed by
+   *  flushRetryRequests() on the next successful login. */
+  private queueRetryRequest(node: BinaryNode): void {
+    const id = String(node.attrs.id ?? '');
+    const from = String(node.attrs.from ?? '');
+    if (!id || !from) return;
+    const key = `${from}|${id}`;
+    if (this.pendingRetryNodes.has(key)) return;
+    if (this.pendingRetryNodes.size >= WaClient.MAX_PENDING_RETRIES) {
+      let oldestKey: string | null = null;
+      let oldestAt = Infinity;
+      for (const [k, e] of this.pendingRetryNodes) {
+        if (e.at < oldestAt) { oldestAt = e.at; oldestKey = k; }
+      }
+      if (oldestKey) this.pendingRetryNodes.delete(oldestKey);
+    }
+    this.pendingRetryNodes.set(key, { node, at: Date.now() });
+    logger.info({ id, from }, 'queued retry request for reconnect flush');
+  }
+
+  /** Drain parked retry requests once the socket is live again. Entries
+   *  older than the TTL are dropped — peers stop honoring ancient retry
+   *  receipts and the message is gone either way. */
+  private async flushRetryRequests(): Promise<void> {
+    if (!this.pendingRetryNodes.size) return;
+    const now = Date.now();
+    let sent = 0;
+    for (const [key, e] of [...this.pendingRetryNodes.entries()]) {
+      if (now - e.at > WaClient.PENDING_RETRY_TTL_MS) {
+        this.pendingRetryNodes.delete(key);
+        continue;
+      }
+      try {
+        // forceIncludeKeys — the backlog flush needs fresh key material or
+        // the peer's resend lands on the same broken session.
+        await this.sendRetryRequest(e.node, true);
+        this.pendingRetryNodes.delete(key);
+        sent++;
+      } catch {
+        // Still flapping — leave it queued for the next reconnect.
+      }
+    }
+    if (sent) logger.info({ sent }, 'flushed queued decryption retry requests');
+  }
+
   /** Dedupes history-sync notifications so repeated deliveries skip the download. */
   private readonly handledHistorySync = new Set<string>();
 
@@ -1546,6 +1603,9 @@ export class WaClient extends EventEmitter {
         // offline and queues incoming messages as reconnect backlog
         // instead of pushing them live.
         await this.sendPresenceUpdate('available');
+        // Retry requests that died on the last flap go out now — this is
+        // the moment the peer's resend can actually heal the lost message.
+        await this.flushRetryRequests().catch(() => undefined);
         await this.digestKeyBundle().catch(() => undefined);
         await this.sendUnifiedSession().catch(() => undefined);
         await this.resyncAppState().catch(() => undefined);
