@@ -848,6 +848,7 @@ export function createRoutes(deps: RouteDependencies): express.Router {
 
     const sessionState = session?.getState();
     if (!session || !session.getClient() || (sessionState !== 'READY' && sessionState !== 'CONNECTED')) {
+      logger.warn({ sessionId, to, sessionState }, 'send rejected: session not live');
       res.status(409).json({
         success: false,
         message: `Session is not connected to WhatsApp (state: ${sessionState || 'missing'}) — pair a device first`,
@@ -858,6 +859,7 @@ export function createRoutes(deps: RouteDependencies): express.Router {
     // 1. Opt-in consent enforcement (Spec item 17)
     const consent = consentManager.canSend(to);
     if (!consent.allowed) {
+      logger.warn({ sessionId, to, reason: consent.reason }, 'send rejected: consent');
       res.status(403).json({ success: false, message: `Opt-in check rejected: ${consent.reason}` });
       return;
     }
@@ -866,6 +868,7 @@ export function createRoutes(deps: RouteDependencies): express.Router {
     const messageToken = clientMessageId || req.body.messageId || String(Date.now());
     const isNew = idempotencyManager.acquire(sessionId, messageToken);
     if (!isNew) {
+      logger.warn({ sessionId, to, messageToken }, 'send rejected: duplicate submission');
       res.status(409).json({ success: false, message: 'Duplicate message submission rejected' });
       return;
     }
@@ -877,6 +880,7 @@ export function createRoutes(deps: RouteDependencies): express.Router {
     });
 
     if (!rateCheck.allowed) {
+      logger.warn({ sessionId, to, resetMs: rateCheck.resetMs }, 'send rejected: rate limit');
       res.status(429).json({
         success: false,
         message: 'Device sending rate limit reached. Delaying next message.',

@@ -325,6 +325,41 @@ fromMe messages (sent from the phone app, seen via `message-received` or
 history sync) are only `sent` until a real receipt lands — stamping them
 `delivered` at insert was the other phantom ✓✓ source.
 
+### Phantom "sent, never arrived" — LID contacts (2026-11-30)
+
+Two stacked bugs produced messages that showed sent/delivered/read in the
+CRM but never reached the customer's WhatsApp (the "تعلق وما بتتبعت" bug):
+
+1. **Engine dropped all recipient devices.** In `WaClient.sendWAMessage`,
+   `destIsLidMigrated = !!destCounterpart` only marked a destination
+   LID-migrated when `resolveLidUsers` could map it to a PN. A destination
+   already in `@lid` form whose PN is privacy-hidden (very common for
+   non-contacts) resolved to nothing → `destIsLidMigrated=false` → the
+   participants filter kept only PN-form devices → every `@lid` customer
+   device was discarded → stanza carried ONLY our own device nodes →
+   server acked it (sync echo), CRM stamped sent→delivered→"read" from
+   own-device receipts, customer saw nothing. Fix: `@lid` destinations are
+   migrated by definition (`destIsLidMigrated ||= jid.endsWith('@lid')`).
+   Plus two loud-failure guards: `otherRecipients` empty (non-self chat)
+   → throw "No reachable devices"; `otherNodes` empty after encrypt →
+   throw (previously a me-only stanza sent "successfully").
+
+2. **Laravel swallowed engine rejections.** `CrmController::sendMessage`/
+   `sendMedia`/`sendReaction`, `forwardToConversation`, and
+   `CrmSendScheduled` never checked `$res->successful()`/`success` —
+   Laravel's HTTP client doesn't throw on 4xx/5xx, so a 409 (session not
+   READY), 429 (30/min rate limit), or 500 (encrypt failure) still wrote
+   a `status='sent'` row with a synthetic `out_*`/`pend_media_*` id. Fix:
+   every engine send call now returns/throws on `!successful() ||
+   !success` — 502 JSON to the app (which marks the bubble failed + alert)
+   or a RuntimeException in jobs/scheduler (row → `failed`).
+   `editMessage`/`deleteMessage`/`SendWhatsAppMessageJob` already checked.
+
+Rule of thumb going forward: **any** code path that calls an engine send
+endpoint must check BOTH `$res->successful()` AND `$engineData['success']`
+before writing a row, and the engine must never emit a participants-stanza
+with zero peer `<to>` nodes on non-self chats.
+
 ### WhatsApp Statuses / stories (2026-10-15)
 
 Status updates arrive as ordinary messages addressed to `status@broadcast`

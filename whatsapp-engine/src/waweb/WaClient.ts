@@ -3105,8 +3105,13 @@ export class WaClient extends EventEmitter {
     // Exactly one address form per account in <participants>: a stanza
     // listing the same device under BOTH its PN and LID jid is rejected
     // (ack error 400). LID-migrated accounts take the @lid form (their
-    // signal sessions live there), everyone else keeps PN.
-    const destIsLidMigrated = !!destCounterpart;
+    // signal sessions live there), everyone else keeps PN. A destination
+    // already in @lid form IS migrated by definition — resolveLidUsers
+    // returns no PN counterpart for privacy-hidden accounts, and without
+    // this clause their lid-form devices all get filtered out below, so
+    // the stanza goes to our own devices only and the customer receives
+    // nothing while everything reports success.
+    const destIsLidMigrated = !!destCounterpart || destinationJid.endsWith('@lid');
     const meIsLidMigrated = !!meLidUser;
     const meRecipients: string[] = [];
     const otherRecipients: string[] = [];
@@ -3122,6 +3127,17 @@ export class WaClient extends EventEmitter {
     const allRecipients = [...meRecipients, ...otherRecipients];
     if (!allRecipients.length) {
       throw new Error('No devices found for recipient');
+    }
+    // A stanza carrying only our own device nodes syncs the message to the
+    // owner's phone but delivers NOTHING to the customer — that's the
+    // phantom "sent, never arrived" case. Fail loudly instead (self-chat
+    // is the only legitimate no-peer-recipient send).
+    const destUser = jidDecode(destinationJid)?.user;
+    const isSelfChat = !!destUser && (destUser === meUser || destUser === meLidUser);
+    if (!otherRecipients.length && !isSelfChat) {
+      throw new Error(
+        `No reachable devices for recipient ${destinationJid} (queried ${deviceQueryJids.length} identity forms)`,
+      );
     }
 
     await this.assertSessions(allRecipients);
@@ -3172,6 +3188,14 @@ export class WaClient extends EventEmitter {
     if (!participants.length) {
       throw new Error(
         `Failed to encrypt message for recipient devices (devices=${allRecipients.length}): ${encErrors.join(' | ') || 'no recipient devices'}`,
+      );
+    }
+    // All customer-device encrypts failing but our own succeeding leaves a
+    // me-only stanza — same phantom "sent, never arrives" as an empty
+    // recipient list. Fail the send so the caller marks it failed.
+    if (!otherNodes.length && !isSelfChat) {
+      throw new Error(
+        `Failed to encrypt for any recipient device (devices=${otherRecipients.length}): ${encErrors.join(' | ') || 'all recipient enc nodes empty'}`,
       );
     }
     const msgId = this.generateMessageId();
