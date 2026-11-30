@@ -10,15 +10,42 @@ export const DOUBLE_BYTE_TOKENS: readonly (readonly string[])[] = [["read-self",
 
 export interface TokenEntry { index: number; dict?: number }
 
-export const TOKEN_MAP: Record<string, TokenEntry> = {};
-for (let i = 0; i < SINGLE_BYTE_TOKENS.length; i++) {
-  const t = SINGLE_BYTE_TOKENS[i]!;
-  if (!TOKEN_MAP[t]) TOKEN_MAP[t] = { index: i };
+/** A full token dictionary — the tables a single connection encodes/decodes
+ *  against. The mobile endpoint negotiates dictionary v2, the web endpoint
+ *  v3, so transports carry their own tables. */
+export interface TokenTables {
+  single: readonly string[];
+  double: readonly (readonly string[])[];
+  tokenMap: Record<string, TokenEntry>;
 }
-for (let d = 0; d < DOUBLE_BYTE_TOKENS.length; d++) {
-  const dict = DOUBLE_BYTE_TOKENS[d]!;
-  for (let j = 0; j < dict.length; j++) {
-    const t = dict[j]!;
-    if (t && !TOKEN_MAP[t]) TOKEN_MAP[t] = { dict: d, index: j };
+
+export const buildTokenMap = (
+  single: readonly string[],
+  double: readonly (readonly string[])[],
+): Record<string, TokenEntry> => {
+  const map: Record<string, TokenEntry> = {};
+  for (let i = 0; i < single.length; i++) {
+    const t = single[i]!;
+    if (!map[t]) map[t] = { index: i };
   }
-}
+  for (let d = 0; d < double.length; d++) {
+    const dict = double[d]!;
+    for (let j = 0; j < dict.length; j++) {
+      const t = dict[j]!;
+      if (t && !map[t]) map[t] = { dict: d, index: j };
+    }
+  }
+  return map;
+};
+
+export const TOKEN_MAP: Record<string, TokenEntry> = buildTokenMap(
+  SINGLE_BYTE_TOKENS,
+  DOUBLE_BYTE_TOKENS,
+);
+
+/** Dictionary v3 tables — the web socket default. */
+export const V3_TABLES: TokenTables = {
+  single: SINGLE_BYTE_TOKENS,
+  double: DOUBLE_BYTE_TOKENS,
+  tokenMap: TOKEN_MAP,
+};

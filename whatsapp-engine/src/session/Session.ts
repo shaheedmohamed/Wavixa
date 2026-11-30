@@ -5,6 +5,7 @@ import { ISessionStore } from './SessionStore.js';
 import { KeyStore } from '../identity/KeyStore.js';
 import { BinaryNode } from '../protocol/binary/BinaryNode.js';
 import { WaClient } from '../waweb/WaClient.js';
+import { logger } from '../config/Logger.js';
 import { FileCredsStore, initAuthCreds, WaCreds } from '../waweb/WaCreds.js';
 
 export interface SessionOptions {
@@ -28,6 +29,11 @@ export type MessageCallback = (msg: {
   timestamp?: number;
   fromMe?: boolean;
   edited?: boolean;
+  editTargetId?: string;
+  viewOnce?: boolean;
+  poll?: import('../message/HistorySyncProcessor.js').NormalizedMessage['poll'];
+  event?: import('../message/HistorySyncProcessor.js').NormalizedMessage['event'];
+  invite?: import('../message/HistorySyncProcessor.js').NormalizedMessage['invite'];
   text?: string;
   type?: string;
   body?: string;
@@ -250,6 +256,9 @@ export class Session {
   }
 
   private createClient(creds: WaCreds): WaClient {
+    // Presence subscriptions die with the old socket — drop the dedupe map
+    // so the next subscribe call re-fires on the fresh connection.
+    this.presenceSubs.clear();
     const client = new WaClient(creds, {
       url: this.endpointUrl,
       sessionId: this.sessionId,
@@ -779,6 +788,46 @@ export class Session {
       return;
     }
     await this.waClient.sendPresenceUpdate(type, toJid);
+  }
+
+  /**
+   * Subscribe to contacts' presence so their typing chatstate stanzas reach
+   * this device. Deduped per jid (TTL) — callers may fire freely; only the
+   * first hit in each window touches the socket. @lid jids also subscribe
+   * their PN twin when resolvable.
+   */
+  private readonly presenceSubs = new Map<string, number>();
+  private static readonly PRESENCE_SUB_TTL_MS = 90 * 1000;
+
+  public async subscribePresence(jids: string[]): Promise<void> {
+    if (!this.waClient || !this.waClient.isOpen) return;
+    const now = Date.now();
+    // Drop expired entries so the map can't grow unbounded.
+    for (const [j, t] of this.presenceSubs) {
+      if (now - t > Session.PRESENCE_SUB_TTL_MS) this.presenceSubs.delete(j);
+    }
+    for (const raw of jids) {
+      const jid = String(raw || '');
+      if (!jid || jid.endsWith('@broadcast')) continue;
+      if (!this.waClient?.isOpen) return; // dropped mid-batch — bail
+      if (now - (this.presenceSubs.get(jid) ?? 0) < Session.PRESENCE_SUB_TTL_MS) continue;
+      this.presenceSubs.set(jid, now);
+      try {
+        await this.waClient.presenceSubscribe(jid);
+        logger.debug({ jid, sessionId: this.sessionId }, 'presence subscribe sent');
+        // LID-migrated accounts may only emit chatstate under one jid form —
+        // subscribe to both when the PN twin is known.
+        if (jid.endsWith('@lid')) {
+          try {
+            const pn = (await this.waClient.resolveLidUsers([jid])).get(jid);
+            if (pn) await this.waClient.presenceSubscribe(pn);
+          } catch { /* keep the LID-only subscription */ }
+        }
+      } catch (err) {
+        this.presenceSubs.delete(jid);
+        logger.debug({ err, jid }, 'presence subscribe failed');
+      }
+    }
   }
 
   /** Relay a WhatsApp read receipt for the given stanza ids. */

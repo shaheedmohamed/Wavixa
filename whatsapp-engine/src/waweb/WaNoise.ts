@@ -5,6 +5,7 @@ import { Curve25519 } from '../crypto/Curve25519.js';
 import { Signature } from '../crypto/Signature.js';
 import { WaProto } from '../protocol/proto/WaProto.js';
 import { NOISE_MODE, NOISE_WA_HEADER, WA_CERT_DETAILS } from './WaConstants.js';
+import { TokenTables } from '../protocol/binary/TokenDictionary.js';
 import type { IKeyPair } from '../protocol/proto/WaProto.js';
 
 const IV_LENGTH = 12;
@@ -96,16 +97,22 @@ export class WaNoise {
   private isWaitingForTransport = false;
   private pendingOnFrame: ((buff: Uint8Array | BinaryNode) => void) | null = null;
 
-  private readonly decoder = new BinaryDecoder();
+  private readonly decoder: BinaryDecoder;
+  private readonly waHeader: Buffer;
 
-  constructor(private readonly ephemeralKeyPair: IKeyPair) {
+  constructor(
+    private readonly ephemeralKeyPair: IKeyPair,
+    opts: { waHeader?: Buffer; tables?: TokenTables } = {},
+  ) {
     const data = Buffer.from(NOISE_MODE);
     this.hash = data.byteLength === 32 ? data : sha256(data);
     this.salt = this.hash;
     this.encKey = this.hash;
     this.decKey = this.hash;
+    this.decoder = new BinaryDecoder(opts.tables);
+    this.waHeader = opts.waHeader ?? NOISE_WA_HEADER;
 
-    this.authenticate(NOISE_WA_HEADER);
+    this.authenticate(this.waHeader);
     this.authenticate(ephemeralKeyPair.public);
   }
 
@@ -230,11 +237,11 @@ export class WaNoise {
     }
 
     const dataLen = payload.byteLength;
-    const introSize = this.sentIntro ? 0 : NOISE_WA_HEADER.length;
+    const introSize = this.sentIntro ? 0 : this.waHeader.length;
     const frame = Buffer.allocUnsafe(introSize + 3 + dataLen);
 
     if (!this.sentIntro) {
-      frame.set(NOISE_WA_HEADER, 0);
+      frame.set(this.waHeader, 0);
       this.sentIntro = true;
     }
 

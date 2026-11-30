@@ -40,6 +40,34 @@ class WhatsAppWebhookController extends Controller
     }
 
     /**
+     * Presence-subscribe to a contact so WhatsApp pushes their typing
+     * chatstate stanzas to the engine. Debounced per jid — incoming webhooks
+     * fire on every message, the stanza only needs to go out occasionally.
+     */
+    private function subscribePresence(WhatsAppSession $session, string $jid): void
+    {
+        try {
+            if (!$jid || str_ends_with($jid, '@broadcast') || $session->status !== 'connected') {
+                return;
+            }
+            if (!Cache::add("crm_psub:{$session->id}:{$jid}", 1, 60)) {
+                return;
+            }
+            $token = $session->session_token ?: (string) $session->id;
+            Http::withHeaders([
+                'Authorization' => 'Bearer ' . config('services.whatsapp.api_key', 'wavixa-local-api-key-2026'),
+            ])
+                ->timeout(5)
+                ->post(rtrim(config('services.whatsapp.url', 'http://127.0.0.1:3005'), '/') . '/internal/presence/subscribe', [
+                    'sessionId' => $token,
+                    'jids' => [$jid],
+                ]);
+        } catch (\Throwable $e) {
+            Log::debug('presence subscribe failed: ' . $e->getMessage());
+        }
+    }
+
+    /**
      * Handle a session becoming connected in the node service.
      */
     public function connected(Request $request)
@@ -539,6 +567,53 @@ class WhatsAppWebhookController extends Controller
             return response()->json(['success' => true]);
         } catch (\Exception $e) {
             Log::error("Error processing chatstate webhook: " . $e->getMessage());
+            return response()->json(['success' => false, 'message' => 'Error processing webhook'], 500);
+        }
+    }
+
+    /**
+     * Peer presence stanzas (available/unavailable) — stored on the
+     * conversation so consumers can show online state / last seen.
+     */
+    public function presence(Request $request)
+    {
+        try {
+            $data = $request->validate([
+                'userId' => 'required|string',
+                'from' => 'required|string',
+                'state' => 'required|string|in:available,unavailable',
+                'last' => 'nullable|integer',
+            ]);
+
+            $session = $this->resolveSession($data['userId']);
+            if (!$session) {
+                return response()->json(['success' => false, 'message' => 'Session not found'], 404);
+            }
+
+            $chatJid = $data['from'];
+            $cands = [$chatJid];
+            if (str_ends_with($chatJid, '@lid')) {
+                $cands[] = DB::table('whatsapp_lid_mappings')->where('lid', $chatJid)->value('pn') ?? $chatJid;
+            } elseif (str_ends_with($chatJid, '@s.whatsapp.net')) {
+                $cands[] = DB::table('whatsapp_lid_mappings')->where('pn', $chatJid)->value('lid') ?? $chatJid;
+            }
+
+            $conversation = WhatsAppConversation::where('session_id', $session->id)
+                ->whereIn('contact_jid', array_values(array_unique($cands)))
+                ->first();
+
+            if ($conversation) {
+                $conversation->update([
+                    'presence' => $data['state'],
+                    'last_seen_at' => !empty($data['last'])
+                        ? \Carbon\Carbon::createFromTimestamp((int) $data['last'])
+                        : now(),
+                ]);
+            }
+
+            return response()->json(['success' => true]);
+        } catch (\Exception $e) {
+            Log::error("Error processing presence webhook: " . $e->getMessage());
             return response()->json(['success' => false, 'message' => 'Error processing webhook'], 500);
         }
     }
@@ -1159,6 +1234,13 @@ class WhatsAppWebhookController extends Controller
                 $convUpdate['contact_phone'] = $contactPhone;
             }
             $conversation->update($convUpdate);
+
+            // WhatsApp only pushes a contact's typing chatstate to devices
+            // subscribed to their presence — a sender who just messaged is
+            // likely to type next, so subscribe (debounced).
+            if (!$fromMe) {
+                $this->subscribePresence($session, $fromJid);
+            }
 
             // Save incoming message record if it has a messageId or body
             $incomingMessage = null;

@@ -126,10 +126,18 @@ export class WebhookDispatcher {
         mimeType: p.data.mimeType || null,
         messageId: p.message_id,
         isGroup: p.data.isGroup || false,
+        latitude: p.data.latitude ?? null,
+        longitude: p.data.longitude ?? null,
         replyToId: p.data.replyToId || null,
         isForwarded: p.data.isForwarded || false,
         mentionedJids: p.data.mentionedJids || [],
         pin: p.data.pin || null,
+        edited: p.data.edited === true,
+        editTargetId: p.data.editTargetId || null,
+        viewOnce: p.data.viewOnce === true,
+        poll: p.data.poll || null,
+        event: p.data.event || null,
+        invite: p.data.invite || null,
         msgTimestamp: p.data.msgTimestamp || null,
         timestamp: p.timestamp,
       });
@@ -300,6 +308,18 @@ export class WebhookDispatcher {
         from: p.data.from,
         participant: p.data.participant,
         state: p.data.state,
+        timestamp: p.timestamp,
+      });
+    });
+
+    // Peer online/offline presence — powers the CRM "متصل الآن" badge and
+    // the agent-visible last-seen timestamp.
+    bus.on('presence', async (p) => {
+      await this.notifyLaravel('whatsapp/presence', {
+        userId: p.session_id,
+        from: p.data.from,
+        state: p.data.state,
+        last: p.data.last,
         timestamp: p.timestamp,
       });
     });

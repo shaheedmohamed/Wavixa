@@ -20,7 +20,29 @@ export interface NormalizedMedia {
 export interface NormalizedMessage {
   type: string;
   body: string;
+  viewOnce?: boolean;
+  poll?: {
+    name: string;
+    options: string[];
+    selectableCount: number;
+  };
+  event?: {
+    name: string;
+    description?: string;
+    startTime?: number;
+    endTime?: number;
+    isCanceled?: boolean;
+    locationName?: string;
+  };
+  invite?: {
+    groupName?: string;
+    caption?: string;
+    inviteCode?: string;
+    inviteExpiration?: number;
+  };
   media?: NormalizedMedia;
+  latitude?: number;
+  longitude?: number;
   quotedMessageId?: string;
   quotedParticipant?: string;
   mentionedJids?: string[];
@@ -214,6 +236,7 @@ export function normalizeMessageContent(message: any): NormalizedMessage | null 
     return {
       type: resolvedType,
       body: m.caption || m.fileName || '',
+      viewOnce: m.viewOnce === true || m.viewOnce === 1 || m.viewOnce === 'true' || undefined,
       media: {
         mediaKey: m.mediaKey,
         directPath: m.directPath,
@@ -231,16 +254,28 @@ export function normalizeMessageContent(message: any): NormalizedMessage | null 
 
   if (message.locationMessage) {
     const l = message.locationMessage;
+    const lat = Number(l.degreesLatitude);
+    const lng = Number(l.degreesLongitude);
     return {
       type: 'location',
       body: l.name || l.address || `${l.degreesLatitude},${l.degreesLongitude}`,
+      latitude: Number.isFinite(lat) && lat !== 0 ? lat : undefined,
+      longitude: Number.isFinite(lng) && lng !== 0 ? lng : undefined,
       ...quoted,
     };
   }
 
   if (message.liveLocationMessage) {
     const l = message.liveLocationMessage;
-    return { type: 'location', body: l.caption || 'مشاركة الموقع المباشر', ...quoted };
+    const lat = Number(l.degreesLatitude);
+    const lng = Number(l.degreesLongitude);
+    return {
+      type: 'location',
+      body: l.caption || 'مشاركة الموقع المباشر',
+      latitude: Number.isFinite(lat) && lat !== 0 ? lat : undefined,
+      longitude: Number.isFinite(lng) && lng !== 0 ? lng : undefined,
+      ...quoted,
+    };
   }
 
   if (message.contactMessage) {
@@ -264,8 +299,57 @@ export function normalizeMessageContent(message: any): NormalizedMessage | null 
     return { type: 'text', body: text, ...quoted };
   }
 
+  const poll =
+    message.pollCreationMessage ||
+    message.pollCreationMessageV2 ||
+    message.pollCreationMessageV3;
+  if (poll) {
+    const options = (Array.isArray(poll.options) ? poll.options : [])
+      .map((o: any) => String(o?.optionName || ''))
+      .filter(Boolean);
+    return {
+      type: 'poll',
+      body: poll.name || 'استطلاع رأي',
+      poll: {
+        name: poll.name || 'استطلاع رأي',
+        options,
+        selectableCount: Number(poll.selectableOptionsCount ?? 1) || 1,
+      },
+      ...quoted,
+    };
+  }
+
   if (message.eventMessage) {
-    return { type: 'event', body: message.eventMessage.name || 'حدث', ...quoted };
+    const e = message.eventMessage;
+    return {
+      type: 'event',
+      body: e.name || 'حدث',
+      event: {
+        name: e.name || 'حدث',
+        description: e.description || undefined,
+        startTime: e.startTime != null ? Number(e.startTime) : undefined,
+        endTime: e.endTime != null ? Number(e.endTime) : undefined,
+        isCanceled: e.isCanceled === true || undefined,
+        locationName: e.location?.name || undefined,
+      },
+      ...quoted,
+    };
+  }
+
+  if (message.groupInviteMessage) {
+    const g = message.groupInviteMessage;
+    return {
+      type: 'invite',
+      body: g.caption || g.groupName || 'دعوة مجموعة',
+      invite: {
+        groupName: g.groupName || undefined,
+        caption: g.caption || undefined,
+        inviteCode: g.inviteCode || undefined,
+        inviteExpiration:
+          g.inviteExpiration != null ? Number(g.inviteExpiration) : undefined,
+      },
+      ...quoted,
+    };
   }
 
   // A pin/unpin action sent into the chat (WhatsApp "Pin message") — not a

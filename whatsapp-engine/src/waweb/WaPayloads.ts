@@ -3,7 +3,7 @@ import { WaProto } from '../protocol/proto/WaProto.js';
 import { BinaryNode } from '../protocol/binary/BinaryNode.js';
 import { jidDecode } from '../protocol/binary/jid.js';
 import { Signature } from '../crypto/Signature.js';
-import { KEY_BUNDLE_TYPE, WA_ADV_ACCOUNT_SIG_PREFIX, WA_ADV_DEVICE_SIG_PREFIX, WA_ADV_HOSTED_ACCOUNT_SIG_PREFIX, WA_BROWSER, WA_WEB_VERSION } from './WaConstants.js';
+import { KEY_BUNDLE_TYPE, MOBILE_APP_VERSION, MOBILE_DEVICE, MOBILE_MANUFACTURER, MOBILE_OS_VERSION, WA_ADV_ACCOUNT_SIG_PREFIX, WA_ADV_DEVICE_SIG_PREFIX, WA_ADV_HOSTED_ACCOUNT_SIG_PREFIX, WA_BROWSER, WA_WEB_VERSION } from './WaConstants.js';
 import type { ISignedPreKey, SignalIdentity, WaCreds } from './WaCreds.js';
 
 const hmacSign = (buffer: Buffer, key: Buffer): Buffer =>
@@ -115,6 +115,52 @@ export const generateLoginNode = async (userJid: string): Promise<Buffer> => {
     username: +user,
     device: device,
     lidDbMigrated: false,
+  });
+};
+
+// --- Primary device (hosted account) ---------------------------------------
+
+const getMobileUserAgent = (creds: WaCreds): Record<string, unknown> => ({
+  appVersion: {
+    primary: MOBILE_APP_VERSION[0],
+    secondary: MOBILE_APP_VERSION[1],
+    tertiary: MOBILE_APP_VERSION[2],
+  },
+  platform: 1, // IOS — the persona our registration token was minted for
+  releaseChannel: 0, // RELEASE
+  mcc: creds.registration?.phoneNumberMobileCountryCode || '000',
+  mnc: creds.registration?.phoneNumberMobileNetworkCode || '000',
+  osVersion: MOBILE_OS_VERSION,
+  manufacturer: MOBILE_MANUFACTURER,
+  device: MOBILE_DEVICE,
+  osBuildNumber: MOBILE_OS_VERSION,
+  phoneId: creds.phoneId,
+  localeLanguageIso6391: 'en',
+  localeCountryIso31661Alpha2: 'US',
+});
+
+/**
+ * Login payload for a PRIMARY device on the mobile TCP endpoint — what the
+ * phone app sends after registration. `username` is the full international
+ * number, `device` is always 0 for the primary.
+ */
+export const generateMobileNode = async (creds: WaCreds): Promise<Buffer> => {
+  if (!creds.registration) {
+    throw new Error('No registration data in creds — cannot build mobile login payload');
+  }
+  const username = `${creds.registration.phoneNumberCountryCode}${creds.registration.phoneNumberNationalNumber}`;
+  return WaProto.encodeClientPayload({
+    connectType: 1, // WIFI_UNKNOWN
+    connectReason: 1, // USER_ACTIVATED
+    userAgent: getMobileUserAgent(creds),
+    sessionId: Math.floor(Math.random() * 999999999 + 1),
+    shortConnect: true,
+    connectAttemptCount: 0,
+    device: 0,
+    dnsSource: { appCached: false, dnsMethod: 0 }, // SYSTEM
+    passive: false,
+    pushName: creds.me?.name || '~',
+    username: Number(username),
   });
 };
 

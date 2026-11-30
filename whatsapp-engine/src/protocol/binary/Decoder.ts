@@ -1,6 +1,6 @@
 import { inflateSync } from 'zlib';
 import { BinaryNode } from './BinaryNode.js';
-import { DOUBLE_BYTE_TOKENS, SINGLE_BYTE_TOKENS } from './TokenDictionary.js';
+import { DOUBLE_BYTE_TOKENS, SINGLE_BYTE_TOKENS, TokenTables } from './TokenDictionary.js';
 import { TAGS } from './Encoder.js';
 import { JidServer, jidEncode, WAJIDDomains } from './jid.js';
 
@@ -13,6 +13,13 @@ import { JidServer, jidEncode, WAJIDDomains } from './jid.js';
 export class BinaryDecoder {
   private index = 0;
   private buffer: Buffer = Buffer.alloc(0);
+  private readonly singleTokens: readonly string[];
+  private readonly doubleTokens: readonly (readonly string[])[];
+
+  constructor(tables?: TokenTables) {
+    this.singleTokens = tables?.single ?? SINGLE_BYTE_TOKENS;
+    this.doubleTokens = tables?.double ?? DOUBLE_BYTE_TOKENS;
+  }
 
   /**
    * Decode a full frame (with flag byte) into a BinaryNode.
@@ -186,7 +193,7 @@ export class BinaryDecoder {
   }
 
   private getTokenDouble(index1: number, index2: number): string {
-    const dict = DOUBLE_BYTE_TOKENS[index1];
+    const dict = this.doubleTokens[index1];
     if (!dict) {
       throw new Error(`Invalid double token dict (${index1})`);
     }
@@ -198,8 +205,8 @@ export class BinaryDecoder {
   }
 
   private readString(tag: number): string {
-    if (tag >= 1 && tag < SINGLE_BYTE_TOKENS.length) {
-      return SINGLE_BYTE_TOKENS[tag] || '';
+    if (tag >= 1 && tag < this.singleTokens.length) {
+      return this.singleTokens[tag] || '';
     }
 
     switch (tag) {

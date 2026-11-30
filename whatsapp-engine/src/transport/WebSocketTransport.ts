@@ -133,7 +133,14 @@ export class WebSocketTransport implements ITransport {
     }
 
     return new Promise<void>((resolve, reject) => {
+      // Same half-dead-socket guard as TcpTransport — a ws send whose
+      // callback never fires would otherwise hang the caller silently.
+      const timer = setTimeout(() => {
+        this.socket?.terminate();
+        reject(new Error('WebSocket write timed out'));
+      }, 15_000);
       this.socket!.send(data, (err) => {
+        clearTimeout(timer);
         if (err) {
           reject(err);
         } else {

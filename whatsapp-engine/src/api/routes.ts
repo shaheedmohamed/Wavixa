@@ -13,6 +13,8 @@ import { MetricsCollector } from '../monitoring/MetricsCollector.js';
 import { EventBus } from '../events/EventBus.js';
 import { MediaManager } from '../message/MediaManager.js';
 import { FileCredsStore } from '../waweb/WaCreds.js';
+import { RegistrationManager } from '../registration/RegistrationManager.js';
+import { RegistrationApiError } from '../registration/RegistrationClient.js';
 import { BinaryNode } from '../protocol/binary/BinaryNode.js';
 import { logger } from '../config/Logger.js';
 
@@ -44,6 +46,7 @@ export function createRoutes(deps: RouteDependencies): express.Router {
   } = deps;
 
   const eventBus = EventBus.getInstance();
+  const registrationManager = new RegistrationManager();
 
   // Helper to get or create live Session instance
   function getOrCreateSession(sessionId: string, userId?: string): Session {
@@ -152,10 +155,18 @@ export function createRoutes(deps: RouteDependencies): express.Router {
             mediaMeta,
             mimeType,
             isGroup,
+            latitude: (msg as any).latitude ?? null,
+            longitude: (msg as any).longitude ?? null,
             replyToId: msg.quotedMessageId,
             isForwarded: (msg as any).isForwarded || false,
             mentionedJids: (msg as any).mentionedJids || [],
             pin: (msg as any).pin || null,
+            edited: (msg as any).edited === true,
+            editTargetId: (msg as any).editTargetId || null,
+            viewOnce: (msg as any).viewOnce === true,
+            poll: (msg as any).poll || null,
+            event: (msg as any).event || null,
+            invite: (msg as any).invite || null,
             msgTimestamp: msg.timestamp,
           },
         });
@@ -271,7 +282,37 @@ export function createRoutes(deps: RouteDependencies): express.Router {
                 data: { status },
               });
             }
+          } else if (node.tag === 'presence') {
+            logger.debug(
+              { from: node.attrs.from, type: node.attrs.type, sessionId },
+              'presence stanza received',
+            );
+            // Peer presence (only reaches us for presence-subscribed
+            // contacts): type 'unavailable' = went offline, absent = online;
+            // `last` carries the last-seen epoch when privacy allows it.
+            if (!node.attrs.from) return;
+            eventBus.emit('presence', {
+              event: 'presence',
+              session_id: sessionId,
+              timestamp: Math.floor(Date.now() / 1000),
+              data: {
+                from: node.attrs.from,
+                state: node.attrs.type === 'unavailable' ? 'unavailable' : 'available',
+                last: node.attrs.last ? Number(node.attrs.last) : undefined,
+              },
+            });
           } else if (node.tag === 'chatstate') {
+            logger.debug(
+              {
+                from: node.attrs.from,
+                participant: node.attrs.participant,
+                children: Array.isArray(node.content)
+                  ? node.content.map((c) => (typeof c === 'object' ? c?.tag : typeof c))
+                  : node.content,
+                sessionId,
+              },
+              'chatstate stanza received',
+            );
             const children = Array.isArray(node.content) ? node.content : [];
             const child = children.find((c) => typeof c === 'object' && c !== null) as
               | { tag?: string }
@@ -577,6 +618,131 @@ export function createRoutes(deps: RouteDependencies): express.Router {
       res.json({ success: true, pairingCode: code });
     } catch (err) {
       res.status(500).json({ success: false, message: err instanceof Error ? err.message : 'pairing code failed' });
+    }
+  });
+
+  // ------------------------------------------------------------------
+  // Account registration — hosted PRIMARY devices (the engine IS the phone)
+  // ------------------------------------------------------------------
+
+  // Is this number already a WhatsApp account? Drives the unified onboarding
+  // flow: registered → pairing code, unregistered → OTP registration.
+  router.post('/internal/register/check', async (req: Request, res: Response) => {
+    const phone = req.body.phone || req.body.phone_number || req.body.phoneNumber;
+    if (!phone) {
+      res.status(400).json({ success: false, message: 'phone is required' });
+      return;
+    }
+    try {
+      const result = await registrationManager.checkExists(String(phone));
+      res.json({ success: true, ...result });
+    } catch (err) {
+      res.status(500).json({
+        success: false,
+        message: err instanceof Error ? err.message : 'check failed',
+      });
+    }
+  });
+
+  // Phase 1 — build the /v2/code request: mints registration creds under the
+  // sessionId and returns the ENC string to be TEE-signed on a real device.
+  router.post('/internal/register/prepare-code', async (req: Request, res: Response) => {
+    const { sessionId, method, mcc, mnc } = req.body;
+    const phone = req.body.phone || req.body.phone_number || req.body.phoneNumber;
+    if (!sessionId || !phone) {
+      res.status(400).json({ success: false, message: 'sessionId and phone are required' });
+      return;
+    }
+    try {
+      const result = await registrationManager.prepareCode(String(sessionId), String(phone), {
+        method: method === 'voice' ? 'voice' : 'sms',
+        mcc,
+        mnc,
+      });
+      res.json({ success: true, ...result });
+    } catch (err) {
+      res.status(500).json({
+        success: false,
+        message: err instanceof Error ? err.message : 'prepare failed',
+      });
+    }
+  });
+
+  // Phase 2 — replay the prepared /v2/code request with the device's H
+  // signature and Authorization attestation chain attached → OTP is sent.
+  router.post('/internal/register/request-code', async (req: Request, res: Response) => {
+    const { sessionId, authorization, h } = req.body;
+    if (!sessionId) {
+      res.status(400).json({ success: false, message: 'sessionId is required' });
+      return;
+    }
+    try {
+      const result = await registrationManager.requestCode(String(sessionId), {
+        authorization: authorization ? String(authorization) : undefined,
+        h: h ? String(h) : undefined,
+      });
+      res.json({ success: true, result });
+    } catch (err) {
+      const status = err instanceof RegistrationApiError ? 502 : 500;
+      res.status(status).json({
+        success: false,
+        message: err instanceof Error ? err.message : 'code request failed',
+        response: err instanceof RegistrationApiError ? err.response : undefined,
+      });
+    }
+  });
+
+  // Phase 3 — build the /v2/register request for a given OTP and return its
+  // ENC string for on-device signing.
+  router.post('/internal/register/prepare-register', async (req: Request, res: Response) => {
+    const { sessionId, code } = req.body;
+    if (!sessionId || !code) {
+      res.status(400).json({ success: false, message: 'sessionId and code are required' });
+      return;
+    }
+    try {
+      const result = await registrationManager.prepareRegister(String(sessionId), String(code));
+      res.json({ success: true, ...result });
+    } catch (err) {
+      res.status(500).json({
+        success: false,
+        message: err instanceof Error ? err.message : 'prepare failed',
+      });
+    }
+  });
+
+  // Redeem the OTP → mint the account → immediately log in on the mobile
+  // endpoint as a primary device. The session then flows through the normal
+  // connected/webhook path like any paired device.
+  router.post('/internal/register/submit-code', async (req: Request, res: Response) => {
+    const { sessionId, code, pushName, authorization, h } = req.body;
+    if (!sessionId || !code) {
+      res.status(400).json({ success: false, message: 'sessionId and code are required' });
+      return;
+    }
+    try {
+      const result = await registrationManager.submitCode(
+        String(sessionId),
+        String(code),
+        { authorization: authorization ? String(authorization) : undefined, h: h ? String(h) : undefined },
+        pushName ? String(pushName) : undefined,
+      );
+
+      const session = getOrCreateSession(String(sessionId));
+      session.phoneNumber = result.phoneNumber;
+      // creds.me is set — connect() logs straight in on the mobile endpoint.
+      void session.connect().catch((err) => {
+        logger.error({ sessionId, err }, 'post-registration connect failed');
+      });
+
+      res.json({ success: true, ...result, status: 'connecting' });
+    } catch (err) {
+      const status = err instanceof RegistrationApiError ? 502 : 500;
+      res.status(status).json({
+        success: false,
+        message: err instanceof Error ? err.message : 'code submit failed',
+        response: err instanceof RegistrationApiError ? err.response : undefined,
+      });
     }
   });
 
@@ -889,6 +1055,41 @@ export function createRoutes(deps: RouteDependencies): express.Router {
       res.status(500).json({
         success: false,
         message: err instanceof Error ? err.message : 'Delete failed',
+      });
+    }
+  });
+
+  // "Edit message" — protocolMessage{type: MESSAGE_EDIT} keyed at the
+  // original stanza; every device swaps the bubble text in place.
+  router.post(['/internal/messages/edit', '/api/whatsapp/edit-message'], async (req: Request, res: Response) => {
+    const { userId, sessionId: reqSessionId, to, messageId, message } = req.body;
+    const sessionId = reqSessionId || String(userId);
+
+    if (!sessionId || !to || !messageId || typeof message !== 'string' || !message.trim()) {
+      res.status(400).json({ success: false, message: 'sessionId, to, messageId, and message are required' });
+      return;
+    }
+
+    const session = activeSessions.get(sessionId);
+    const sessionState = session?.getState();
+    if (!session || !session.getClient() || (sessionState !== 'READY' && sessionState !== 'CONNECTED')) {
+      res.status(409).json({
+        success: false,
+        message: `Session is not connected to WhatsApp (state: ${sessionState || 'missing'})`,
+      });
+      return;
+    }
+
+    try {
+      const result = await session.getClient()!.sendEditMessage(to, {
+        messageId,
+        text: message,
+      });
+      res.json({ success: true, messageId: result.id });
+    } catch (err) {
+      res.status(500).json({
+        success: false,
+        message: err instanceof Error ? err.message : 'Edit failed',
       });
     }
   });
@@ -1455,6 +1656,38 @@ export function createRoutes(deps: RouteDependencies): express.Router {
     }
   });
 
+  // Pull one contact's WhatsApp Business profile (published address /
+  // coordinates) — the only sender location WhatsApp exposes without the
+  // user sharing a pin. Personal accounts return profile: null.
+  router.post('/internal/business-profile', async (req: Request, res: Response) => {
+    const sessionId = String(req.body.sessionId || req.body.userId || '');
+    const session = activeSessions.get(sessionId);
+    const sessionState = session?.getState();
+    if (!session || (sessionState !== 'READY' && sessionState !== 'CONNECTED')) {
+      res.status(409).json({
+        success: false,
+        message: `Session is not connected (state: ${sessionState || 'missing'})`,
+      });
+      return;
+    }
+    const jid = String(req.body.jid || '');
+    if (!jid) {
+      res.status(422).json({ success: false, message: 'jid is required' });
+      return;
+    }
+    try {
+      const client = session.getClient();
+      if (!client) throw new Error('Client not ready');
+      const profile = await client.getBusinessProfile(jid);
+      res.json({ success: true, profile });
+    } catch (err) {
+      res.status(500).json({
+        success: false,
+        message: err instanceof Error ? err.message : 'Business profile query failed',
+      });
+    }
+  });
+
   // Send Presence (typing indicators / availability)
   router.post('/api/whatsapp/send-presence', async (req: Request, res: Response) => {
     const sessionId = String(req.body.sessionId || req.body.userId || '');
@@ -1504,6 +1737,29 @@ export function createRoutes(deps: RouteDependencies): express.Router {
         'markChatAsRead app-state write failed',
       ),
     );
+    res.json({ success: true });
+  });
+
+  // Presence subscription — WhatsApp only pushes a contact's typing
+  // chatstate stanzas to devices that subscribed to their presence. Laravel
+  // re-fires this debounced (chat open / incoming message); the Session
+  // dedupes per-jid so repeat calls are cheap.
+  router.post('/internal/presence/subscribe', async (req: Request, res: Response) => {
+    const sessionId = String(req.body.sessionId || req.body.userId || '');
+    const session = activeSessions.get(sessionId);
+    if (!session) {
+      res.status(409).json({ success: false, message: 'WhatsApp session is not connected' });
+      return;
+    }
+    const jids = (Array.isArray(req.body.jids) ? req.body.jids : [req.body.jid])
+      .filter(Boolean)
+      .map(String)
+      .slice(0, 20);
+    if (!jids.length) {
+      res.status(422).json({ success: false, message: 'jid or jids is required' });
+      return;
+    }
+    await session.subscribePresence(jids);
     res.json({ success: true });
   });
 

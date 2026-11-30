@@ -1,5 +1,5 @@
 import { BinaryNode } from './BinaryNode.js';
-import { TOKEN_MAP } from './TokenDictionary.js';
+import { TOKEN_MAP, TokenEntry, TokenTables } from './TokenDictionary.js';
 import { FullJid, jidDecode } from './jid.js';
 
 export const TAGS = {
@@ -28,6 +28,11 @@ export const TAGS = {
  */
 export class BinaryEncoder {
   private buffer: number[] = [];
+  private readonly tokenMap: Record<string, TokenEntry>;
+
+  constructor(tables?: TokenTables) {
+    this.tokenMap = tables?.tokenMap ?? TOKEN_MAP;
+  }
 
   public encode(node: BinaryNode): Buffer {
     this.buffer = [0]; // compression flag byte
@@ -188,7 +193,7 @@ export class BinaryEncoder {
       return;
     }
 
-    const tokenIndex = TOKEN_MAP[str];
+    const tokenIndex = this.tokenMap[str];
     if (tokenIndex) {
       if (typeof tokenIndex.dict === 'number') {
         this.pushByte(TAGS.DICTIONARY_0 + tokenIndex.dict);

@@ -4,6 +4,8 @@ import fs from 'fs';
 import path from 'path';
 import axios from 'axios';
 import { WebSocketTransport } from '../transport/WebSocketTransport.js';
+import { TcpTransport } from '../transport/TcpTransport.js';
+import type { ITransport } from '../transport/ITransport.js';
 import { WaNoise } from './WaNoise.js';
 import { WaProto, type IKeyPair } from '../protocol/proto/WaProto.js';
 import { BinaryEncoder } from '../protocol/binary/Encoder.js';
@@ -20,18 +22,24 @@ import { SenderKeyStore } from '../signal/SenderKeyStore.js';
 import { SenderKeyCipher } from '../signal/SenderKeyCipher.js';
 import {
   KEEP_ALIVE_INTERVAL_MS,
+  MOBILE_DICT_VERSION,
+  MOBILE_ENDPOINT,
+  MOBILE_NOISE_HEADER,
+  MOBILE_PORT,
   QR_TTL_MS,
   QR_TTL_SUBSEQUENT_MS,
   S_WHATSAPP_NET,
   WA_ORIGIN,
   WA_WEBSOCKET_URL,
 } from './WaConstants.js';
+import { V2_TABLES } from '../protocol/binary/TokenDictionaryV2.js';
 import {
   buildPairingQRData,
   configureSuccessfulPairing,
   encodeBigEndian,
   generateLoginNode,
   generateMdTagPrefix,
+  generateMobileNode,
   generateRegistrationNode,
   getCompanionPlatformDisplay,
   getCompanionPlatformId,
@@ -51,6 +59,7 @@ import {
   processHistorySyncNotification,
   unwrapMessage,
   type NormalizedMedia,
+  type NormalizedMessage,
   type ParsedHistorySync,
 } from '../message/HistorySyncProcessor.js';
 import { logger } from '../config/Logger.js';
@@ -84,10 +93,17 @@ export interface WaClientEvents {
     timestamp?: number;
     fromMe?: boolean;
     edited?: boolean;
+    editTargetId?: string;
+    viewOnce?: boolean;
+    poll?: NormalizedMessage['poll'];
+    event?: NormalizedMessage['event'];
+    invite?: NormalizedMessage['invite'];
     text?: string;
     type?: string;
     body?: string;
     media?: NormalizedMedia;
+    latitude?: number;
+    longitude?: number;
     quotedMessageId?: string;
     quotedParticipant?: string;
     isForwarded?: boolean;
@@ -167,9 +183,9 @@ export const bytesToCrockford = (buffer: Buffer): string => {
  * phone-number pairing, pre-key upload, keepalive, and stanza routing.
  */
 export class WaClient extends EventEmitter {
-  private transport: WebSocketTransport | null = null;
+  private transport: ITransport | null = null;
   private noise: WaNoise | null = null;
-  private readonly encoder = new BinaryEncoder();
+  private encoder = new BinaryEncoder();
   private readonly uqTagId = generateMdTagPrefix();
   private epoch = 1;
 
@@ -242,15 +258,32 @@ export class WaClient extends EventEmitter {
     this.state = 'connecting';
 
     const ephemeralKeyPair: IKeyPair = generateWaKeyPair();
-    this.noise = new WaNoise(ephemeralKeyPair);
+
+    // Primary devices (registered accounts) live on the mobile TCP endpoint
+    // with the WA\x05 protocol + dictionary v2; companions keep the web socket.
+    const isMobile = this.creds.mobile === true;
+    const tables = isMobile && MOBILE_DICT_VERSION === 2 ? V2_TABLES : undefined;
+    this.noise = new WaNoise(ephemeralKeyPair, {
+      waHeader: isMobile ? MOBILE_NOISE_HEADER : undefined,
+      tables,
+    });
+    if (isMobile) {
+      this.encoder = new BinaryEncoder(tables);
+    }
     const noise = this.noise;
     const eph = ephemeralKeyPair;
 
-    this.transport = new WebSocketTransport({
-      origin: WA_ORIGIN,
-      pingIntervalMs: 0, // keepalive handled at stanza level
-      connectTimeoutMs: this.opts.connectTimeoutMs ?? 20_000,
-    });
+    this.transport = isMobile
+      ? new TcpTransport({
+          host: MOBILE_ENDPOINT,
+          port: MOBILE_PORT,
+          connectTimeoutMs: this.opts.connectTimeoutMs ?? 20_000,
+        })
+      : new WebSocketTransport({
+          origin: WA_ORIGIN,
+          pingIntervalMs: 0, // keepalive handled at stanza level
+          connectTimeoutMs: this.opts.connectTimeoutMs ?? 20_000,
+        });
 
     this.transport.onMessage((data: Buffer) => {
       this.lastDateRecv = Date.now();
@@ -265,7 +298,11 @@ export class WaClient extends EventEmitter {
       this.emit('error', err);
     });
 
-    await this.transport.connect(this.opts.url || WA_WEBSOCKET_URL);
+    await this.transport.connect(
+      isMobile
+        ? `tcp://${MOBILE_ENDPOINT}:${MOBILE_PORT}`
+        : this.opts.url || WA_WEBSOCKET_URL,
+    );
     await this.validateConnection(eph);
   }
 
@@ -284,9 +321,11 @@ export class WaClient extends EventEmitter {
     const keyEnc = await noise.processHandshake(handshake.serverHello, this.creds.noiseKey);
 
     // -> s, se, clientPayload
-    const clientPayload = this.creds.me
-      ? await generateLoginNode(this.creds.me.id)
-      : await generateRegistrationNode(this.creds);
+    const clientPayload = this.creds.mobile && this.creds.me
+      ? await generateMobileNode(this.creds)
+      : this.creds.me
+        ? await generateLoginNode(this.creds.me.id)
+        : await generateRegistrationNode(this.creds);
 
     const payloadEnc = noise.encrypt(clientPayload);
     await this.sendRawMessage(
@@ -351,6 +390,18 @@ export class WaClient extends EventEmitter {
       clearTimeout(q.timer);
       q.resolve(node);
       return;
+    }
+
+    // Incoming stanzas may carry a tctoken — the sender's consent token we
+    // need to presence-subscribe to a non-contact (privacy requirement).
+    if (node.attrs.tctoken && node.attrs.from) {
+      if (this.tcTokenCache.size >= WaClient.TC_TOKEN_CACHE_MAX) {
+        this.tcTokenCache.clear();
+      }
+      this.tcTokenCache.set(
+        node.attrs.from,
+        Buffer.from(String(node.attrs.tctoken), 'base64'),
+      );
     }
 
     const child0 = Array.isArray(node.content) ? node.content[0]?.tag : '';
@@ -647,10 +698,20 @@ export class WaClient extends EventEmitter {
               timestamp: +(node.attrs.t || 0) || undefined,
               fromMe,
               edited,
+              // The protocol stanza carries its OWN message id — the key
+              // inside it points at the message being edited, which is the
+              // row Laravel must update.
+              editTargetId: edited ? decoded?.protocolMessage?.key?.id : undefined,
+              viewOnce: norm.viewOnce,
+              poll: norm.poll,
+              event: norm.event,
+              invite: norm.invite,
               text: norm.type === 'text' ? norm.body : undefined,
               type: norm.type,
               body: norm.body,
               media: norm.media,
+              latitude: norm.latitude,
+              longitude: norm.longitude,
               quotedMessageId: norm.quotedMessageId,
               quotedParticipant: norm.quotedParticipant,
               isForwarded: norm.isForwarded,
@@ -663,14 +724,29 @@ export class WaClient extends EventEmitter {
               { from: node.attrs.from, id: node.attrs.id, err: decErr },
               'incoming message decrypt failed',
             );
+            // "No sender key" skmsg — the author's group key rotates in and
+            // the stanza dies here even though the distribution usually lands
+            // moments later inside their next pairwise message. Buffer the
+            // stanza and re-dispatch it on key arrival instead of losing the
+            // message (the same recovery "Waiting for this message" rows get).
+            if (encNode.attrs.type === 'skmsg') {
+              this.bufferUndecryptable(node);
+            }
           }
         }
         // Every enc payload failed (missing/stale session, consumed prekey):
         // ask the sender to re-encrypt with fresh keys. Without this the
         // message is silently lost — the sender sees it delivered, we see nothing.
         if (encNodes.length && !decryptedAny) {
-          void this.sendRetryRequest(node).catch((err) =>
-            logger.warn({ err, id: node.attrs.id }, 'failed to send retry request'),
+          // One delayed re-attempt — a send that fails during a socket flap
+          // otherwise drops the request (and the message) permanently. The
+          // re-attempt re-bundles our keys in case the first never landed.
+          void this.sendRetryRequest(node).catch(() =>
+            setTimeout(() => {
+              void this.sendRetryRequest(node, true).catch((err) =>
+                logger.warn({ err, id: node.attrs.id }, 'failed to send retry request'),
+              );
+            }, 2500),
           );
         }
         break;
@@ -917,6 +993,16 @@ export class WaClient extends EventEmitter {
       logger.warn({ msgId, requesterJid }, 'retry receipt for unknown/expired message');
       return;
     }
+    logger.info(
+      {
+        msgId,
+        requesterJid,
+        attempts,
+        group: cached.destinationJid.endsWith('@g.us'),
+        keysAttached: !!getBinaryNodeChild(node, 'keys'),
+      },
+      'retry receipt: processing',
+    );
 
     // The <keys> node carries the requester's fresh bundle in the same shape
     // as an encrypt-IQ <user> entry. <registration> may sit on the receipt.
@@ -1051,6 +1137,7 @@ export class WaClient extends EventEmitter {
           content: await WaProto.encodeADVSignedDeviceIdentity(account),
         });
       }
+      logger.info({ msgId, requesterJid, encType: type }, 'retry receipt: sending group resend');
       await this.sendNode(stanza);
       logger.info({ msgId, requesterJid, attempts }, 're-sent group message with embedded SKDM');
       return;
@@ -1108,6 +1195,7 @@ export class WaClient extends EventEmitter {
       });
     }
 
+    logger.info({ msgId, requesterJid, encType: type }, 'retry receipt: sending pairwise resend');
     await this.sendNode(stanza);
     logger.info({ msgId, requesterJid, attempts }, 're-encrypted message after retry receipt');
   }
@@ -1144,6 +1232,9 @@ export class WaClient extends EventEmitter {
         try {
           await this.senderKeyCipher.processDistribution(String(groupJid), authorJid, buf);
           logger.info({ groupJid, authorJid, field }, 'stored sender key distribution');
+          // The missing key just landed — any group stanzas that failed
+          // "No sender key" decrypt moments ago can now be recovered.
+          this.flushUndecryptable(String(groupJid), authorJid);
         } catch (e) {
           logger.warn(
             {
@@ -1154,6 +1245,74 @@ export class WaClient extends EventEmitter {
             'sender-key distribution decode failed',
           );
         }
+      }
+    }
+  }
+
+  /** Stanzas that failed decrypt on "No sender key", parked until the
+   * author's sender-key distribution arrives. WhatsApp clients recover
+   * "Waiting for this message" bubbles the same way — re-decrypt the raw
+   * stanza once the key material lands instead of losing the row. */
+  private readonly undecryptableStanzas = new Map<string, { node: BinaryNode; at: number }[]>();
+  private static readonly MAX_UNDECRYPTABLE_KEYS = 150;
+  private static readonly MAX_UNDECRYPTABLE_PER_KEY = 8;
+  private static readonly UNDECRYPTABLE_TTL_MS = 20 * 60 * 1000;
+
+  private bufferUndecryptable(node: BinaryNode): void {
+    const groupJid = String(node.attrs.from ?? '');
+    const author = String(
+      node.attrs.participant ||
+        node.attrs.participant_pn ||
+        node.attrs.participant_lid ||
+        '',
+    );
+    if (!groupJid || !author) return;
+    const key = `${groupJid}|${author}`;
+    const now = Date.now();
+    let list = this.undecryptableStanzas.get(key);
+    if (!list) {
+      list = [];
+      if (this.undecryptableStanzas.size >= WaClient.MAX_UNDECRYPTABLE_KEYS) {
+        let oldestKey: string | null = null;
+        let oldestAt = Infinity;
+        for (const [k, entries] of this.undecryptableStanzas) {
+          const at = entries[0]?.at ?? 0;
+          if (at < oldestAt) {
+            oldestAt = at;
+            oldestKey = k;
+          }
+        }
+        if (oldestKey) this.undecryptableStanzas.delete(oldestKey);
+      }
+      this.undecryptableStanzas.set(key, list);
+    }
+    // Dedupe on stanza id — ack loss makes the server redeliver the same
+    // stanza, and a buffered copy must not pile up next to it.
+    const id = String(node.attrs.id ?? '');
+    if (id && list.some((e) => String(e.node.attrs.id) === id)) return;
+    list.push({ node, at: now });
+    while (list.length > WaClient.MAX_UNDECRYPTABLE_PER_KEY) list.shift();
+  }
+
+  private flushUndecryptable(groupJid: string, authorJid: string): void {
+    const now = Date.now();
+    // Device-suffixed participant forms (…:39@lid) and bare jids both resolve
+    // to the same author identity — match on user+server only.
+    const norm = (j: string) => {
+      const d = jidDecode(j);
+      return d ? jidEncode(d.user, d.server) : j;
+    };
+    const wanted = norm(authorJid);
+    for (const [k, entries] of this.undecryptableStanzas) {
+      if (!k.startsWith(`${groupJid}|`)) continue;
+      const author = k.slice(groupJid.length + 1);
+      if (norm(author) !== wanted) continue;
+      this.undecryptableStanzas.delete(k);
+      for (const e of entries) {
+        if (now - e.at > WaClient.UNDECRYPTABLE_TTL_MS) continue;
+        void this.dispatchStanza(e.node).catch((err) =>
+          logger.debug({ err, id: e.node.attrs.id }, 'buffered stanza re-dispatch failed'),
+        );
       }
     }
   }
@@ -2282,6 +2441,83 @@ export class WaClient extends EventEmitter {
   }
 
   /**
+   * Pull a contact's WhatsApp Business profile via the `w:biz` IQ — the same
+   * query WhatsApp Web fires when opening a business chat's info panel.
+   * Personal accounts return a bare <profile> node with no fields, so null
+   * means "no published business profile". The address/latitude/longitude
+   * fields carry whatever the business itself published.
+   */
+  public async getBusinessProfile(jid: string): Promise<Record<string, unknown> | null> {
+    let target = String(jid || '');
+    if (target.endsWith('@lid')) {
+      try {
+        const pn = (await this.resolveLidUsers([target])).get(target);
+        if (pn) target = pn;
+      } catch { /* keep the LID form — the query will fail harmlessly */ }
+    }
+    if (!target.endsWith('@s.whatsapp.net')) {
+      const user = target.split('@')[0]?.split(':')[0] ?? '';
+      if (!/^\d+$/.test(user)) return null;
+      target = `${user}@s.whatsapp.net`;
+    }
+
+    try {
+      const result = await this.query(
+        {
+          tag: 'iq',
+          attrs: { to: S_WHATSAPP_NET, type: 'get', xmlns: 'w:biz' },
+          content: [
+            {
+              tag: 'business_profile',
+              attrs: { v: '244' },
+              content: [{ tag: 'profile', attrs: { jid: target } }],
+            },
+          ],
+        },
+        20_000,
+      );
+
+      const biz = getBinaryNodeChild(result, 'business_profile');
+      const profile = getBinaryNodeChild(biz, 'profile');
+      if (!profile) return null;
+
+      const nodeText = (node: BinaryNode | undefined): string | undefined => {
+        const c = node?.content;
+        if (c == null) return undefined;
+        if (typeof c === 'string') return c;
+        if (Buffer.isBuffer(c)) return c.toString();
+        if (c instanceof Uint8Array) return Buffer.from(c).toString();
+        return undefined;
+      };
+      const childText = (name: string) => nodeText(getBinaryNodeChild(profile, name));
+      const childrenText = (name: string) =>
+        getBinaryNodeChildren(profile, name)
+          .map((n) => nodeText(n))
+          .filter((v): v is string => typeof v === 'string' && v.length > 0);
+      const categories = getBinaryNodeChildren(getBinaryNodeChild(profile, 'categories'), 'category')
+        .map((n) => nodeText(n) ?? (n.attrs?.id ? String(n.attrs.id) : undefined))
+        .filter((v): v is string => typeof v === 'string' && v.length > 0);
+
+      const lat = parseFloat(childText('latitude') ?? '');
+      const lng = parseFloat(childText('longitude') ?? '');
+      return {
+        jid: target,
+        address: childText('address'),
+        description: childText('description'),
+        email: childText('email'),
+        websites: childrenText('website'),
+        categories,
+        memberSince: childText('member_since_text'),
+        latitude: Number.isFinite(lat) ? lat : undefined,
+        longitude: Number.isFinite(lng) ? lng : undefined,
+      };
+    } catch (e) {
+      logger.warn({ err: e, jid: target }, 'Business profile query failed');
+      return null;
+    }
+  }
+
+  /**
    * Fetch profile picture URLs for the given JIDs. WhatsApp serves these
    * through a per-user `w:profile:picture` IQ (same call WhatsApp Web makes
    * when rendering the chat list), so we fan out bounded queries.
@@ -3327,6 +3563,40 @@ export class WaClient extends EventEmitter {
   }
 
   /**
+   * Subscribe to a contact's presence — required for WhatsApp to push their
+   * typing chatstate stanzas to this device at all. WhatsApp Web does this
+   * when a chat opens; subscriptions die with the socket, so callers should
+   * re-fire periodically (the route layer dedupes bursts).
+   *
+   * Numbers NOT in our address book need a <tctoken> (trusted-contact
+   * token, fetched via usync) or WA silently rejects the subscription for
+   * privacy — most CRM customers are exactly that case.
+   */
+  public async presenceSubscribe(jid: string): Promise<void> {
+    if (!this.isOpen) return;
+    const to = jid.includes('@')
+      ? jid
+      : jidEncode(jid.replace(/\D/g, ''), 's.whatsapp.net');
+    await this.sendNode({
+      tag: 'presence',
+      // The id attr matters: WA drops subscribe stanzas without a stanza tag.
+      attrs: { to, type: 'subscribe', id: this.generateMessageTag() },
+      content: this.tcTokenCache.get(to)
+        ? [{ tag: 'tctoken', attrs: {}, content: this.tcTokenCache.get(to)! }]
+        : undefined,
+    });
+  }
+
+  /**
+   * Trusted-contact tokens — WhatsApp's consent token proving the peer knows
+   * us. WA attaches them as `tctoken` attrs on incoming stanzas; attaching one
+   * on presence subscribe is required for contacts whose privacy hides
+   * online/typing from non-contacts — i.e. most CRM customers.
+   */
+  private readonly tcTokenCache = new Map<string, Buffer | null>();
+  private static readonly TC_TOKEN_CACHE_MAX = 2000;
+
+  /**
    * Presence updates: 'composing'/'paused' are per-chat chatstate stanzas,
    * 'available'/'unavailable' are global presence stanzas.
    */
@@ -3349,9 +3619,12 @@ export class WaClient extends EventEmitter {
       return;
     }
 
+    // Global presence — WhatsApp Web's exact shape: no `to`, carries the
+    // pushname. With a `to` the server silently drops it, the device never
+    // registers "online", and no chatstate/presence pushes reach us.
     await this.sendNode({
       tag: 'presence',
-      attrs: { to: S_WHATSAPP_NET, type },
+      attrs: { type, name: this.creds.me?.name || '' },
     });
   }
 
@@ -3681,6 +3954,63 @@ export class WaClient extends EventEmitter {
     logger.info(
       { to: stanzaTo, keyForms: [...keyForms], messageId: opts.messageId },
       'revoke sent',
+    );
+    return lastId;
+  }
+
+  /**
+   * "Edit message" — sends protocolMessage{type: MESSAGE_EDIT} carrying the
+   * replacement text keyed at the original stanza id, so every device (ours
+   * included) swaps the bubble content in place. Same PN/LID key-form fanout
+   * as revoke: the original message may be keyed under either identity.
+   */
+  public async sendEditMessage(
+    jid: string,
+    opts: { messageId: string; text: string },
+  ): Promise<{ id: string }> {
+    const destinationJid = jid.includes('@')
+      ? jid
+      : jidEncode(jid.replace(/\D/g, ''), 's.whatsapp.net');
+
+    let stanzaTo = destinationJid;
+    let counterpart: string | undefined;
+    try {
+      counterpart = (await this.resolveLidUsers([destinationJid])).get(
+        destinationJid,
+      );
+      if (counterpart && !destinationJid.endsWith('@lid')) {
+        stanzaTo = counterpart;
+      }
+    } catch { /* resolution is best-effort */ }
+
+    const keyForms = new Set<string>([destinationJid]);
+    if (counterpart) keyForms.add(counterpart);
+
+    let lastId = { id: '' };
+    let lastErr: unknown;
+    for (const keyForm of keyForms) {
+      try {
+        const message = {
+          protocolMessage: {
+            key: {
+              remoteJid: keyForm,
+              fromMe: true,
+              id: opts.messageId,
+            },
+            type: 'MESSAGE_EDIT',
+            editedMessage: { conversation: opts.text },
+            timestampMs: Date.now(),
+          },
+        };
+        lastId = await this.sendWAMessage(stanzaTo, message, 'text');
+      } catch (err) {
+        lastErr = err;
+      }
+    }
+    if (!lastId.id && lastErr) throw lastErr;
+    logger.info(
+      { to: stanzaTo, keyForms: [...keyForms], messageId: opts.messageId },
+      'edit sent',
     );
     return lastId;
   }

@@ -31,6 +31,8 @@ class WhatsAppConversation extends Model
         'resolved_by',
         'rating',
         'rating_note',
+        'presence',
+        'last_seen_at',
     ];
 
     protected $casts = [
@@ -43,6 +45,7 @@ class WhatsAppConversation extends Model
         'resolved_at' => 'datetime',
         'resolved_by' => 'integer',
         'rating' => 'integer',
+        'last_seen_at' => 'datetime',
     ];
 
     public function user(): BelongsTo

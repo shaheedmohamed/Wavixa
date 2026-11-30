@@ -517,3 +517,27 @@ undecryptable (`Invalid PreKey ID`). The 2026-10 single-map eviction patch
   retry-receipt anyway).
 - `SessionBuilder` errors now embed `want=/stored=` key ranges — check
   `journalctl -u wavixa-engine | grep "want="` before touching this path.
+
+### Typing indicator — presence subscription required (2026-11-26)
+
+WhatsApp pushes a contact's `<chatstate>` stanzas **only** to devices that
+subscribed to that contact's presence. The full display chain always
+existed (engine `chatstate` emit → `whatsapp/chatstate` webhook →
+`crm_typing` cache + broadcast → mobile `TypingDots` / list label), but no
+code path ever sent `<presence type="subscribe">` — so typing never
+arrived.
+
+- `WaClient.presenceSubscribe(jid)` sends the subscribe stanza;
+  `Session.subscribePresence(jids)` dedupes per jid for 90s (subscriptions
+  die with the socket, so callers re-fire periodically) and also
+  subscribes the PN twin for `@lid` jids.
+- Route: `POST /internal/presence/subscribe {sessionId, jids[]}` (max 20).
+- Laravel triggers it three ways, all debounced in Cache: chat open
+  (`CrmController::subscribePresence`, 60s/conv — also resolves the LID/PN
+  twin via `whatsapp_lid_mappings`), chat-list poll
+  (`subscribePresenceBatch`, 90s/session, top-20 visible jids), and
+  incoming `messageReceived` (60s/jid — a sender who just messaged is
+  likely to type next; wired in BOTH backends' webhook controllers).
+- Global `<presence type="available">` on socket open was already sent
+  (post-login housekeeping) — peers push chatstate only when we are
+  "available" AND subscribed.

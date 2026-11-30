@@ -54,6 +54,28 @@ export interface WaCreds {
   signalSessions?: Record<string, unknown>;
   /** Sender-key (group/broadcast) ratchet state, keyed "groupJid::authorJid" */
   signalSenderKeys?: Record<string, unknown>;
+
+  // --- Primary-device (hosted account) fields -------------------------------
+  /** When true this creds set belongs to a PRIMARY device — registered via
+   *  the v.whatsapp.net/v2 API and connecting on the mobile TCP endpoint
+   *  instead of the companion websocket. */
+  mobile?: boolean;
+  /** Stable UUIDs minted at registration — the account's device identity. */
+  phoneId?: string;
+  deviceId?: string;
+  /** Random blobs sent during registration (base64-URL-hex encoded on wire). */
+  identityId?: Buffer;
+  backupToken?: Buffer;
+  /** The number + network params the account was registered under — reused
+   *  for the mobile ClientPayload's mcc/mnc and for re-registration. */
+  registration?: {
+    phoneNumber?: string;
+    phoneNumberCountryCode: string;
+    phoneNumberNationalNumber: string;
+    phoneNumberMobileCountryCode: string;
+    phoneNumberMobileNetworkCode: string;
+    method?: 'sms' | 'voice';
+  };
 }
 
 export const generateRegistrationId = (): number =>
@@ -88,6 +110,24 @@ export const initAuthCreds = (): WaCreds => {
     signalIdentities: [],
   };
 };
+
+/**
+ * Fresh credentials for a hosted PRIMARY device — same key material as a
+ * companion, plus the stable device UUIDs and random blobs the registration
+ * API requires (fdid/expid/id/backup_token). `mobile` marks the account as
+ * primary so WaClient picks the TCP transport + mobile ClientPayload.
+ */
+export const initAuthCredsForMobile = (registration: WaCreds['registration']): WaCreds => ({
+  ...initAuthCreds(),
+  mobile: true,
+  phoneId: crypto.randomUUID(),
+  // expid is a 16-byte value base64url-encoded — the registration endpoint
+  // rejects plain UUID strings as bad_param/bad_format.
+  deviceId: Buffer.from(crypto.randomUUID().replace(/-/g, ''), 'hex').toString('base64url'),
+  identityId: crypto.randomBytes(20),
+  backupToken: crypto.randomBytes(20),
+  registration,
+});
 
 /** JSON (de)serialization that round-trips Buffers — mirrors BufferJSON. */
 export const BufferJSON = {
