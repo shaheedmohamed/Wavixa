@@ -4021,23 +4021,41 @@ export class WaClient extends EventEmitter {
     const keyForms = new Set<string>([destinationJid]);
     if (counterpart) keyForms.add(counterpart);
 
+    // Group revokes must name the original sender in key.participant (same
+    // rule as group edits/reactions) — LID-mode groups stamp us under @lid.
+    // Without it the recipient can't match the message and ignores the
+    // revoke entirely (deletes "never arrive" in groups).
+    const isGroup = destinationJid.endsWith('@g.us');
+    const partForms = new Set<string>();
+    if (isGroup && this.creds.me) {
+      const meUser = jidDecode(this.creds.me.id)!.user;
+      partForms.add(jidEncode(meUser, 's.whatsapp.net'));
+      const meLidUser = jidDecode(this.creds.me.lid || '')?.user;
+      if (meLidUser) partForms.add(jidEncode(meLidUser, 'lid'));
+    }
+
     let lastId = { id: '' };
     let lastErr: unknown;
     for (const keyForm of keyForms) {
-      try {
-        const message = {
-          protocolMessage: {
-            key: {
-              remoteJid: keyForm,
-              fromMe: opts.fromMe ?? true,
-              id: opts.messageId,
+      const parts: readonly (string | undefined)[] =
+        isGroup && partForms.size > 0 ? [...partForms] : [undefined];
+      for (const part of parts) {
+        try {
+          const message = {
+            protocolMessage: {
+              key: {
+                remoteJid: keyForm,
+                fromMe: opts.fromMe ?? true,
+                id: opts.messageId,
+                ...(part ? { participant: part } : {}),
+              },
+              type: 'REVOKE',
             },
-            type: 'REVOKE',
-          },
-        };
-        lastId = await this.sendWAMessage(stanzaTo, message, 'text');
-      } catch (err) {
-        lastErr = err;
+          };
+          lastId = await this.sendWAMessage(stanzaTo, message, 'text');
+        } catch (err) {
+          lastErr = err;
+        }
       }
     }
     if (!lastId.id && lastErr) throw lastErr;
