@@ -25,6 +25,36 @@ class WhatsAppLidResolver
         WhatsAppMessage::where('conversation_id', $twin->id)
             ->update(['conversation_id' => $keep->id]);
 
+        // Rows keyed by the deleted conv would orphan — re-point them at the
+        // survivor. Unique-keyed tables can collide when BOTH convs already
+        // hold a row for the same list/user; the twin's copy loses then.
+        // (crm_* tables live in the CRM backend — hasTable guards keep the
+        // shared code identical across both trees.)
+        foreach (['crm_conversation_notes', 'crm_scheduled_messages', 'crm_alerts', 'whatsapp_auto_reply_logs'] as $table) {
+            if (\Schema::hasTable($table)) {
+                DB::table($table)->where('conversation_id', $twin->id)
+                    ->update(['conversation_id' => $keep->id]);
+            }
+        }
+        if (\Schema::hasTable('crm_chat_list_items')) {
+            DB::table('crm_chat_list_items')
+                ->where('conversation_id', $twin->id)
+                ->whereIn('list_id', DB::table('crm_chat_list_items')
+                    ->select('list_id')->where('conversation_id', $keep->id))
+                ->delete();
+            DB::table('crm_chat_list_items')->where('conversation_id', $twin->id)
+                ->update(['conversation_id' => $keep->id]);
+        }
+        if (\Schema::hasTable('crm_conversation_mutes')) {
+            DB::table('crm_conversation_mutes')
+                ->where('conversation_id', $twin->id)
+                ->whereIn('user_id', DB::table('crm_conversation_mutes')
+                    ->select('user_id')->where('conversation_id', $keep->id))
+                ->delete();
+            DB::table('crm_conversation_mutes')->where('conversation_id', $twin->id)
+                ->update(['conversation_id' => $keep->id]);
+        }
+
         $keepPlaceholder = !$keep->contact_name || preg_match('/^\+?\d+$/', (string) $keep->contact_name);
         $twinPlaceholder = !$twin->contact_name || preg_match('/^\+?\d+$/', (string) $twin->contact_name);
         if ($keepPlaceholder && !$twinPlaceholder) {
@@ -43,6 +73,31 @@ class WhatsAppLidResolver
             $keep->last_message = $twin->last_message;
             $keep->last_message_type = $twin->last_message_type;
             $keep->last_message_direction = $twin->last_message_direction;
+        }
+
+        // CRM state lives on the ROW, not the contact — the survivor must
+        // inherit everything the twin held or a merge silently unpins /
+        // unassigns the chat it replaced (the "التثبيت بيتفك" bug: the
+        // pinned row was the deleted twin). Older schema — only the
+        // columns this database actually has are carried.
+        if ($twin->is_pinned) {
+            $keep->is_pinned = true;
+        }
+        $keep->contact_avatar ??= $twin->contact_avatar;
+        $keep->contact_phone ??= $twin->contact_phone;
+        if (!$keep->assigned_agent_id && $twin->assigned_agent_id) {
+            $keep->assigned_agent_id = $twin->assigned_agent_id;
+            $keep->assigned_at = $twin->assigned_at;
+        }
+        // Resolved state counts only when the close decision is newer than
+        // the survivor's last traffic — a fresh incoming already reopened
+        // $keep's row and must not get re-closed by the twin's past.
+        if ($twin->resolved_at && !$keep->resolved_at
+            && (!$keep->last_message_at || $twin->resolved_at->gt($keep->last_message_at))) {
+            $keep->resolved_at = $twin->resolved_at;
+            $keep->resolved_by = $twin->resolved_by;
+            $keep->rating ??= $twin->rating;
+            $keep->rating_note ??= $twin->rating_note;
         }
 
         $keep->unread_count = ($keep->unread_count ?? 0) + ($twin->unread_count ?? 0);

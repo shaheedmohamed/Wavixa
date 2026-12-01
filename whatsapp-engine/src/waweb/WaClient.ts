@@ -3267,14 +3267,20 @@ export class WaClient extends EventEmitter {
         (message.conversation || message.extendedTextMessage ? 'text' : 'media'),
     );
     // Protocol stanzas must declare their kind via the `edit` attribute or
-    // recipients drop them silently: 7 = sender revoke, 8 = group-admin
-    // revoke (WhatsApp Web's editAttribute values). A plain REVOKE stanza
-    // gets a clean server ack but the client never deletes the message.
+    // recipients drop/render them raw: 1 = message edit, 7 = sender revoke,
+    // 8 = group-admin revoke (WhatsApp Web's editAttribute values). A plain
+    // MESSAGE_EDIT stanza without edit="1" decrypts fine but the client
+    // renders the protocolMessage itself as an undisplayable "couldn't load"
+    // bubble instead of applying the edit.
     const protocolType = (
       message.protocolMessage as { type?: unknown } | undefined
     )?.type;
     const editAttr =
-      protocolType === 'REVOKE' || protocolType === 0 ? '7' : undefined;
+      protocolType === 'REVOKE' || protocolType === 0
+        ? '7'
+        : protocolType === 'MESSAGE_EDIT' || protocolType === 14
+          ? '1'
+          : undefined;
     const stanza: BinaryNode = {
       tag: 'message',
       attrs: {
@@ -4070,25 +4076,39 @@ export class WaClient extends EventEmitter {
     const keyForms = new Set<string>([destinationJid]);
     if (counterpart) keyForms.add(counterpart);
 
+    // Group edits must name the original sender in key.participant (same
+    // rule as group reactions) — LID-mode groups stamp us under our @lid.
+    const isGroup = destinationJid.endsWith('@g.us');
+    const partForms = new Set<string>();
+    if (isGroup && this.creds.me) {
+      const meUser = jidDecode(this.creds.me.id)!.user;
+      partForms.add(jidEncode(meUser, 's.whatsapp.net'));
+      const meLidUser = jidDecode(this.creds.me.lid || '')?.user;
+      if (meLidUser) partForms.add(jidEncode(meLidUser, 'lid'));
+    }
+
     let lastId = { id: '' };
     let lastErr: unknown;
     for (const keyForm of keyForms) {
-      try {
-        const message = {
-          protocolMessage: {
-            key: {
-              remoteJid: keyForm,
-              fromMe: true,
-              id: opts.messageId,
+      for (const part of isGroup ? partForms : [undefined] as const) {
+        try {
+          const message = {
+            protocolMessage: {
+              key: {
+                remoteJid: keyForm,
+                fromMe: true,
+                id: opts.messageId,
+                ...(part ? { participant: part } : {}),
+              },
+              type: 'MESSAGE_EDIT',
+              editedMessage: { conversation: opts.text },
+              timestampMs: Date.now(),
             },
-            type: 'MESSAGE_EDIT',
-            editedMessage: { conversation: opts.text },
-            timestampMs: Date.now(),
-          },
-        };
-        lastId = await this.sendWAMessage(stanzaTo, message, 'text');
-      } catch (err) {
-        lastErr = err;
+          };
+          lastId = await this.sendWAMessage(stanzaTo, message, 'text');
+        } catch (err) {
+          lastErr = err;
+        }
       }
     }
     if (!lastId.id && lastErr) throw lastErr;
