@@ -742,11 +742,30 @@ class WhatsAppWebhookController extends Controller
                 'targetMessageId' => 'required|string',
                 'emoji' => 'nullable|string',
                 'senderPhone' => 'nullable|string',
+                'senderLid' => 'nullable|string',
+                'fromMe' => 'nullable',
             ]);
 
             $session = $this->resolveSession($data['userId']);
             if (!$session) {
                 return response()->json(['success' => false, 'message' => 'Session not found'], 404);
+            }
+
+            // Reactor identity: our own device echoes carry fromMe — store the
+            // session's phone so the app recognizes/removes "أنت" reactions.
+            // Group member reactions often arrive under a @lid sender instead
+            // of the phone; resolve through whatsapp_lid_mappings so `from`
+            // stays phone-shaped and matches contact/member lookups.
+            $fromMe = filter_var($data['fromMe'] ?? false, FILTER_VALIDATE_BOOLEAN);
+            $sender = trim($data['senderPhone'] ?? '');
+            $senderLid = trim($data['senderLid'] ?? '');
+            if ($fromMe) {
+                $sender = $session->phone_number;
+            } elseif ($senderLid !== '') {
+                $mappedPn = DB::table('whatsapp_lid_mappings')->where('lid', $senderLid)->value('pn');
+                if (is_string($mappedPn) && str_ends_with($mappedPn, '@s.whatsapp.net')) {
+                    $sender = explode('@', $mappedPn)[0];
+                }
             }
 
             // Prefer this account's copy: shared-group messages exist once per
@@ -766,20 +785,36 @@ class WhatsAppWebhookController extends Controller
             if ($message) {
                 $reactions = is_array($message->reactions) ? $message->reactions : [];
                 $emoji = trim($data['emoji'] ?? '');
-                $sender = $data['senderPhone'] ?? '';
+
+                // All forms our own reaction may already be stored under —
+                // the phone OR any of this account's @lid aliases — so a
+                // stale lid-shaped entry gets matched, updated, and folded
+                // back to the phone instead of lingering as a ghost "+lid".
+                $selfKeys = [$sender];
+                if ($fromMe) {
+                    $ownLids = DB::table('whatsapp_lid_mappings')
+                        ->where('pn', $session->phone_number . '@s.whatsapp.net')
+                        ->pluck('lid')
+                        ->map(fn($l) => explode('@', (string) $l)[0])
+                        ->all();
+                    $selfKeys = array_values(array_unique(array_merge($selfKeys, $ownLids)));
+                }
+                $matchesReactor = fn($r) => in_array($r['from'] ?? '', $selfKeys, true);
 
                 if (empty($emoji)) {
-                    $reactions = array_values(array_filter($reactions, fn($r) => ($r['from'] ?? '') !== $sender));
+                    $reactions = array_values(array_filter($reactions, fn($r) => !$matchesReactor($r)));
                 } else {
                     $found = false;
                     foreach ($reactions as &$r) {
-                        if (($r['from'] ?? '') === $sender) {
+                        if ($matchesReactor($r)) {
+                            $r['from'] = $sender;
                             $r['emoji'] = $emoji;
                             $r['timestamp'] = time();
                             $found = true;
                             break;
                         }
                     }
+                    unset($r);
                     if (!$found) {
                         $reactions[] = [
                             'emoji' => $emoji,

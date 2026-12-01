@@ -81,6 +81,8 @@ export function createRoutes(deps: RouteDependencies): express.Router {
               targetMessageId: targetMsgId,
               emoji,
               isGroup,
+              fromMe: msg.fromMe || false,
+              senderLid: msg.senderLid || (msg.sender?.endsWith('@lid') ? msg.sender : undefined),
             },
           });
           return;
