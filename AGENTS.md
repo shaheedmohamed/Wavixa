@@ -207,6 +207,25 @@ Both sides must serialize on the shared MySQL named lock
 that persists an outgoing message after the engine responds must use the same lock,
 or duplicates will reappear (they did — same `message_id` stored twice).
 
+### Message rows are ACCOUNT-scoped, never user-scoped (2026-12-01)
+
+`whatsapp_messages` dedupe key = the WhatsApp **account** (all `whatsapp_sessions`
+rows bound to one phone number + legacy `session_id IS NULL` rows), NOT
+`user_id`. Two of the owner's devices in the same group each receive every
+stanza once — under the old `(user_id, message_id)` upsert the LAST webhook
+stole the single row into ITS session's conversation, leaving the sibling
+conversation's `last_message` preview pointing at a message it no longer
+held (visible in the chat list, empty inside — the 2026-12 "مفيش أقل من"
+bug on conv 5130↔6642, user 158, sessions 20/23). Serial deliveries steal;
+truly concurrent ones double-insert (no unique index on message_id).
+
+All `message_id` lookups/upserts in `WhatsAppWebhookController` (both
+backends: `/var/www/Wavixa` AND `/var/www/WavixaCRM` — keep in sync) must go
+through `scopeToAccount()` / `upsertMessageForAccount()` — messageReceived,
+historySync, messageSent, receipt updates, reactions, media, edits,
+revokes. Any NEW path that writes or matches message rows by `message_id`
+must use the same scope.
+
 ### History-sync conversation ordering (2026-10)
 
 `WhatsAppWebhookController::historySync` (both backends) must seed new

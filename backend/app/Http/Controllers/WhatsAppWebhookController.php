@@ -40,6 +40,54 @@ class WhatsAppWebhookController extends Controller
     }
 
     /**
+     * Restrict a whatsapp_messages query to rows belonging to THIS WhatsApp
+     * account: every session row ever bound to the account's phone number
+     * (a re-paired device gets a new sessions.id while old message rows keep
+     * the stale/NULL session_id), but never a sibling ACCOUNT's copy — two
+     * of the owner's devices in the same group each receive the stanza and
+     * must keep their own row.
+     */
+    private function scopeToAccount($query, WhatsAppSession $session): void
+    {
+        $ids = [$session->id];
+        if ($session->phone_number) {
+            $ids = array_merge($ids, WhatsAppSession::where('user_id', $session->user_id)
+                ->where('phone_number', $session->phone_number)
+                ->pluck('id')->all());
+        }
+        $query->where(function ($q) use ($ids) {
+            $q->whereIn('session_id', array_values(array_unique($ids)))
+              ->orWhereNull('session_id');
+        });
+    }
+
+    /**
+     * Find-or-update an incoming row keyed by WhatsApp account, not by CRM
+     * user: a user-wide (user_id, message_id) upsert let the second member
+     * device's webhook steal a shared-group row into ITS conversation —
+     * the sibling chat kept a last_message preview for a message it no
+     * longer held (visible in the list, empty inside).
+     */
+    private function upsertMessageForAccount(WhatsAppSession $session, string $messageId, array $values): WhatsAppMessage
+    {
+        $query = WhatsAppMessage::where('user_id', $session->user_id)
+            ->where('message_id', $messageId);
+        $this->scopeToAccount($query, $session);
+        $existing = $query->orderByRaw('session_id = ? DESC', [$session->id])->first();
+
+        if ($existing) {
+            $existing->update($values);
+            return $existing->fresh() ?? $existing;
+        }
+
+        return WhatsAppMessage::create($values + [
+            'user_id' => $session->user_id,
+            'session_id' => $session->id,
+            'message_id' => $messageId,
+        ]);
+    }
+
+    /**
      * Presence-subscribe to a contact so WhatsApp pushes their typing
      * chatstate stanzas to the engine. Debounced per jid — incoming webhooks
      * fire on every message, the stanza only needs to go out occasionally.
@@ -251,8 +299,12 @@ class WhatsAppWebhookController extends Controller
             $locked = (int) (DB::select('SELECT GET_LOCK(?, 10) AS l', [$lockName])[0]->l ?? 0);
 
             try {
-                // Find the message by messageId or create a new one if it doesn't exist
-                $message = WhatsAppMessage::where('message_id', $data['messageId'])->first();
+                // Find the message by messageId or create a new one if it doesn't exist.
+                // Account-scoped: a group stanza lives once per member device —
+                // a global first() could grab the OTHER device's incoming copy.
+                $message = WhatsAppMessage::where('message_id', $data['messageId']);
+                $this->scopeToAccount($message, $session);
+                $message = $message->first();
 
                 if (!$message) {
                     // Queued/CRM sends create the row before (or right after) the
@@ -373,6 +425,7 @@ class WhatsAppWebhookController extends Controller
     {
         try {
             $data = $request->validate([
+                'userId' => 'nullable',
                 'messageId' => 'required_without:messageIds|nullable|string',
                 'messageIds' => 'required_without:messageId|nullable|array|max:200',
                 'messageIds.*' => 'string',
@@ -384,7 +437,19 @@ class WhatsAppWebhookController extends Controller
             $tsColumn = $status === WhatsAppMessage::STATUS_READ ? 'read_at' : 'delivered_at';
             $eventName = $status === WhatsAppMessage::STATUS_READ ? 'message.read' : 'message.delivered';
 
-            $messages = WhatsAppMessage::whereIn('message_id', $ids)->get();
+            // Receipts are per-device: a shared-group stanza exists once per
+            // member session, and this session's receipt must only advance
+            // its own copy. Fall back to the global match when the resolved
+            // session turns out to be a sibling device (numeric-id fallback).
+            $session = !empty($data['userId']) ? $this->resolveSession((string) $data['userId']) : null;
+            $query = WhatsAppMessage::whereIn('message_id', $ids);
+            if ($session) {
+                $this->scopeToAccount($query, $session);
+            }
+            $messages = $query->get();
+            if ($messages->isEmpty() && $session) {
+                $messages = WhatsAppMessage::whereIn('message_id', $ids)->get();
+            }
 
             $extraByUser = []; // cumulative bumps, keyed by owner for broadcast
             foreach ($messages as $message) {
@@ -498,7 +563,13 @@ class WhatsAppWebhookController extends Controller
                 'mediaUrl' => 'required|string',
             ]);
 
-            $message = WhatsAppMessage::where('message_id', $data['messageId'])->first();
+            $session = $this->resolveSession($data['userId']);
+            $query = WhatsAppMessage::where('message_id', $data['messageId']);
+            if ($session) {
+                $this->scopeToAccount($query, $session);
+            }
+            $message = $query->first()
+                ?? WhatsAppMessage::where('message_id', $data['messageId'])->first();
             if (!$message) {
                 return response()->json(['success' => false, 'message' => 'Message not found'], 404);
             }
@@ -678,8 +749,18 @@ class WhatsAppWebhookController extends Controller
                 return response()->json(['success' => false, 'message' => 'Session not found'], 404);
             }
 
-            $message = WhatsAppMessage::where('message_id', $data['targetMessageId'])
-                ->orWhere('id', $data['targetMessageId'])
+            // Prefer this account's copy: shared-group messages exist once per
+            // member device and the reaction must land on the matching thread.
+            $query = WhatsAppMessage::where(function ($q) use ($data) {
+                $q->where('message_id', $data['targetMessageId'])
+                  ->orWhere('id', $data['targetMessageId']);
+            });
+            $this->scopeToAccount($query, $session);
+            $message = $query->first()
+                ?? WhatsAppMessage::where(function ($q) use ($data) {
+                    $q->where('message_id', $data['targetMessageId'])
+                      ->orWhere('id', $data['targetMessageId']);
+                })
                 ->first();
 
             if ($message) {
@@ -922,9 +1003,10 @@ class WhatsAppWebhookController extends Controller
                 // applied. Snapshot stored statuses once per conversation so
                 // the import never rewinds read → delivered → sent.
                 $statusRank = ['sent' => 1, 'delivered' => 2, 'read' => 3];
-                $storedStatuses = WhatsAppMessage::where('user_id', $session->user_id)
-                    ->whereIn('message_id', collect($msgs)->pluck('id')->filter()->all())
-                    ->pluck('status', 'message_id');
+                $storedStatuses = tap(
+                    WhatsAppMessage::whereIn('message_id', collect($msgs)->pluck('id')->filter()->all()),
+                    fn ($q) => $this->scopeToAccount($q, $session)
+                )->pluck('status', 'message_id');
 
                 foreach ($msgs as $m) {
                     $fromMe = !empty($m['fromMe']);
@@ -963,6 +1045,7 @@ class WhatsAppWebhookController extends Controller
                         : WhatsAppMessage::STATUS_DELIVERED;
 
                     $values = [
+                        'user_id' => $session->user_id,
                         'session_id' => $session->id,
                         'conversation_id' => $conversation->id,
                         'from' => $sender,
@@ -987,13 +1070,7 @@ class WhatsAppWebhookController extends Controller
                         $values['delivered_at'] = $importStatus !== WhatsAppMessage::STATUS_SENT ? $ts : null;
                     }
 
-                    WhatsAppMessage::updateOrCreate(
-                        [
-                            'user_id' => $session->user_id,
-                            'message_id' => $m['id'],
-                        ],
-                        $values
-                    );
+                    $this->upsertMessageForAccount($session, $m['id'], $values);
                     $imported++;
                 }
             }
@@ -1246,6 +1323,7 @@ class WhatsAppWebhookController extends Controller
             $incomingMessage = null;
             if ($messageId || !empty($data['mediaUrl'])) {
                 $msgValues = [
+                    'user_id' => $session->user_id,
                     'session_id' => $session->id,
                     'conversation_id' => $conversation->id,
                     'from' => $fromMe ? $session->phone_number : $senderPhone,
@@ -1276,17 +1354,16 @@ class WhatsAppWebhookController extends Controller
                 }
                 // A re-delivered webhook must not rewind a row that delivery/
                 // read receipts already advanced.
-                if ($messageId && WhatsAppMessage::where('user_id', $session->user_id)
-                        ->where('message_id', $messageId)
-                        ->whereIn('status', [WhatsAppMessage::STATUS_DELIVERED, WhatsAppMessage::STATUS_READ])
-                        ->exists()) {
+                if ($messageId && tap(
+                        WhatsAppMessage::where('message_id', $messageId)
+                            ->whereIn('status', [WhatsAppMessage::STATUS_DELIVERED, WhatsAppMessage::STATUS_READ]),
+                        fn ($q) => $this->scopeToAccount($q, $session)
+                    )->exists()) {
                     unset($msgValues['status'], $msgValues['delivered_at']);
                 }
-                $incomingMessage = WhatsAppMessage::updateOrCreate(
-                    [
-                        'user_id' => $session->user_id,
-                        'message_id' => $messageId ?: ('inc_' . uniqid()),
-                    ],
+                $incomingMessage = $this->upsertMessageForAccount(
+                    $session,
+                    $messageId ?: ('inc_' . uniqid()),
                     $msgValues
                 );
             }
