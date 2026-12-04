@@ -3111,7 +3111,7 @@ export class WaClient extends EventEmitter {
     message: Record<string, unknown>,
     stanzaType?: 'text' | 'media',
     contextInfo?: Record<string, unknown>,
-    sendOpts?: { aiLabel?: boolean },
+    sendOpts?: { aiLabel?: boolean; aiVariant?: string },
   ): Promise<{ id: string }> {
     if (!this.creds.me) {
       throw new Error('Not authenticated — pair the device first');
@@ -3305,8 +3305,31 @@ export class WaClient extends EventEmitter {
     // message silently dropped server-side (acked as sent, never fanned
     // out). 1:1 sends only; groups take sendGroupMessage.
     if (sendOpts?.aiLabel) {
-      (stanza.content as BinaryNode[]).push({ tag: 'bot', attrs: { biz_bot: '1' } });
-      (stanza.content as BinaryNode[]).push({ tag: 'biz', attrs: {} });
+      const privacyTs = String(Math.floor(Date.now() / 1000) - 86400 * 7);
+      const bizAttrs = { actual_actors: '2', host_storage: '2', privacy_mode_ts: privacyTs };
+      switch (sendOpts.aiVariant) {
+        // biz carries biz_bot as its own attribute (Message-Secrets doc lists
+        // biz_bot among biz attrs) — no separate <bot> node at all.
+        case 'bizattr':
+          (stanza.content as BinaryNode[]).push({ tag: 'biz', attrs: { ...bizAttrs, biz_bot: '1' } });
+          break;
+        // <bot> nested INSIDE <biz> with full biz attrs.
+        case 'botchild':
+          (stanza.content as BinaryNode[]).push({
+            tag: 'biz',
+            attrs: bizAttrs,
+            content: [{ tag: 'bot', attrs: { biz_bot: '1' } }],
+          });
+          break;
+        // bot sibling BEFORE biz (whatsapp-rust order), biz fully attributed.
+        case 'botbiz':
+          (stanza.content as BinaryNode[]).push({ tag: 'bot', attrs: { biz_bot: '1' } });
+          (stanza.content as BinaryNode[]).push({ tag: 'biz', attrs: bizAttrs });
+          break;
+        // Default: the bare <bot> marker only — what the Baileys forks ship.
+        default:
+          (stanza.content as BinaryNode[]).push({ tag: 'bot', attrs: { biz_bot: '1' } });
+      }
     }
 
     if (shouldIncludeDeviceIdentity && this.creds.account) {

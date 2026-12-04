@@ -919,7 +919,10 @@ export function createRoutes(deps: RouteDependencies): express.Router {
     // under the bubble on the customer's phone. `autoReply: true` is echoed
     // back in the message-sent webhook so Laravel can tell bot sends apart
     // from human replies (human-takeover pause logic).
-    const sendOpts = { aiLabel: Boolean(req.body.ai ?? req.body.aiLabel) };
+    const sendOpts = {
+      aiLabel: Boolean(req.body.ai ?? req.body.aiLabel),
+      aiVariant: typeof req.body.aiVariant === 'string' ? req.body.aiVariant : undefined,
+    };
     const sentByBot = Boolean(req.body.autoReply ?? req.body.bot);
 
     try {
