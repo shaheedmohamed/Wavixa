@@ -47,6 +47,21 @@ export interface NormalizedMessage {
   quotedParticipant?: string;
   mentionedJids?: string[];
   pin?: { action: 'pin' | 'unpin'; messageId?: string; remoteJid?: string };
+  /** A tap on an interactive/buttons message — id is the button's wire id. */
+  button?: { id?: string; text?: string; name?: string };
+  /**
+   * Click-to-WhatsApp ad context — present when the customer tapped a
+   * Meta ad. Carries the ad card content (title/body/landing URL) so the
+   * bot knows WHICH product the customer came from.
+   */
+  adContext?: {
+    source?: string;
+    title?: string;
+    body?: string;
+    sourceUrl?: string;
+    advertiserName?: string;
+    ctwaClid?: string;
+  };
   isForwarded?: boolean;
   edited?: boolean;
   fromMe?: boolean;
@@ -193,11 +208,36 @@ export function normalizeMessageContent(message: any): NormalizedMessage | null 
       ),
     ),
   ];
+  // CTWA (click-to-WhatsApp ad) context: the customer's first message after
+  // tapping a Meta ad carries the ad card — externalAdReply (title/body/
+  // sourceUrl) plus entry-point conversion fields. Without it a "مرحبا،
+  // أريد معلومات عن هذا" opener names no product and the bot has to guess.
+  const adCtxs = ctxs.find(
+    (c: any) => c?.externalAdReply || c?.entryPointConversionSource || c?.ctwaSignals || c?.ctwaPayload,
+  );
+  let adContext: NormalizedMessage['adContext'];
+  if (adCtxs) {
+    const ear = adCtxs.externalAdReply || {};
+    adContext = {
+      source:
+        adCtxs.entryPointConversionSource ||
+        adCtxs.conversionSource ||
+        (ear.containsAutoReply ? 'ctwa_ad' : undefined),
+      title: ear.title ? String(ear.title) : undefined,
+      body: ear.body ? String(ear.body) : undefined,
+      sourceUrl: ear.sourceUrl ? String(ear.sourceUrl) : undefined,
+      advertiserName: adCtxs.quotedAd?.advertiserName || ear.advertiserName || undefined,
+      ctwaClid: adCtxs.ctwaSignals || ear.ctwaClid || undefined,
+    };
+    if (!Object.values(adContext).some((v) => v != null)) adContext = undefined;
+  }
+
   const quoted = {
     quotedMessageId,
     quotedParticipant,
     isForwarded,
     mentionedJids: mentionedJids.length ? mentionedJids : undefined,
+    adContext,
   };
 
   if (message.reactionMessage) {
@@ -274,6 +314,43 @@ export function normalizeMessageContent(message: any): NormalizedMessage | null 
       body: l.caption || 'مشاركة الموقع المباشر',
       latitude: Number.isFinite(lat) && lat !== 0 ? lat : undefined,
       longitude: Number.isFinite(lng) && lng !== 0 ? lng : undefined,
+      ...quoted,
+    };
+  }
+
+  // A tap on a legacy buttonsMessage — carries the selected button's id
+  // and display text.
+  if (message.buttonsResponseMessage) {
+    const br = message.buttonsResponseMessage;
+    const btnText = br.selectedDisplayText || br.selectedButtonId || '';
+    return {
+      type: 'button_reply',
+      body: btnText,
+      button: { id: br.selectedButtonId || undefined, text: btnText },
+      ...quoted,
+    };
+  }
+
+  // A tap on an interactiveMessage native-flow quick_reply — the selected
+  // id rides inside paramsJson ({\"id\": \"...\"}).
+  const interactiveRes = message.interactiveResponseMessage;
+  if (interactiveRes) {
+    const flow = interactiveRes.nativeFlowResponseMessage;
+    let params: Record<string, unknown> = {};
+    try {
+      params = flow?.paramsJson ? JSON.parse(flow.paramsJson) : {};
+    } catch { /* keep empty */ }
+    const btnId = (params.id as string) || undefined;
+    const btnText =
+      (params.title as string) ||
+      (params.display_text as string) ||
+      interactiveRes.body?.text ||
+      btnId ||
+      '';
+    return {
+      type: 'interactive_reply',
+      body: btnText,
+      button: { id: btnId, text: btnText, name: flow?.name || undefined },
       ...quoted,
     };
   }

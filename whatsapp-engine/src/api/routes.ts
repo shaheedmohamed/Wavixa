@@ -160,6 +160,7 @@ export function createRoutes(deps: RouteDependencies): express.Router {
             latitude: (msg as any).latitude ?? null,
             longitude: (msg as any).longitude ?? null,
             replyToId: msg.quotedMessageId,
+            adContext: (msg as any).adContext || null,
             isForwarded: (msg as any).isForwarded || false,
             mentionedJids: (msg as any).mentionedJids || [],
             pin: (msg as any).pin || null,
@@ -169,6 +170,7 @@ export function createRoutes(deps: RouteDependencies): express.Router {
             poll: (msg as any).poll || null,
             event: (msg as any).event || null,
             invite: (msg as any).invite || null,
+            button: (msg as any).button || null,
             msgTimestamp: msg.timestamp,
           },
         });
@@ -913,6 +915,13 @@ export function createRoutes(deps: RouteDependencies): express.Router {
     }
     const hasCtx = Object.keys(contextInfo).length > 0;
 
+    // `ai: true` tags the stanza with <bot biz_bot='1'/> → the "AI" badge
+    // under the bubble on the customer's phone. `autoReply: true` is echoed
+    // back in the message-sent webhook so Laravel can tell bot sends apart
+    // from human replies (human-takeover pause logic).
+    const sendOpts = { aiLabel: Boolean(req.body.ai ?? req.body.aiLabel) };
+    const sentByBot = Boolean(req.body.autoReply ?? req.body.bot);
+
     try {
       let result: { id: string };
       let messageLabel: string;
@@ -938,12 +947,58 @@ export function createRoutes(deps: RouteDependencies): express.Router {
           address: loc.address || undefined,
         });
         messageLabel = loc.name || 'location';
+      } else if (msgType === 'interactive' || msgType === 'buttons') {
+        // Quick-reply buttons via the legacy ButtonsMessage proto — the
+        // nativeFlow interactiveMessage renders as "couldn't load" for most
+        // accounts (WhatsApp only honours native flows from approved
+        // business senders), while buttonsMessage still displays tappable
+        // buttons on phones. The customer tap returns a
+        // buttonsResponseMessage carrying the buttonId back.
+        const spec =
+          typeof content === 'object' && content !== null
+            ? content
+            : typeof req.body.interactive === 'object' && req.body.interactive !== null
+              ? req.body.interactive
+              : {};
+        const specButtons = Array.isArray((spec as any).buttons)
+          ? (spec as any).buttons.slice(0, 3)
+          : [];
+        if (!specButtons.length) {
+          res.status(400).json({ success: false, message: 'interactive message requires at least one button' });
+          return;
+        }
+        const bodyText =
+          (typeof (spec as any).body === 'string' && (spec as any).body) ||
+          (typeof message === 'string' ? message : '') ||
+          (typeof content === 'string' ? content : '');
+        const titleText = (spec as any).title || (spec as any).header?.title;
+        const payload: Record<string, unknown> = {
+          buttonsMessage: {
+            contentText: bodyText,
+            ...(titleText
+              ? { text: String(titleText).slice(0, 60), headerType: 'TEXT' }
+              : { headerType: 'EMPTY' }),
+            ...((spec as any).footer ? { footerText: String((spec as any).footer) } : {}),
+            buttons: specButtons.map((b: any) => ({
+              buttonId: String(b.id ?? ''),
+              buttonText: {
+                displayText: String(b.text || b.displayText || b.display_text || b.id || ''),
+              },
+              type: 'RESPONSE',
+            })),
+          },
+        };
+        // contextInfo rides through sendWAMessage → injectContextInfo. Stanza
+        // type stays 'text' — button messages carry no media stream.
+        result = await session.sendWAMessage(to, payload, hasCtx ? contextInfo : undefined, 'text', sendOpts);
+        messageLabel = bodyText || '[buttons]';
       } else if (msgType === 'text' || !type) {
         const textContent = message || (typeof content === 'string' ? content : '') || '';
         result = await session.sendTextMessage(
           to,
           textContent,
           hasCtx ? contextInfo : undefined,
+          sendOpts,
         );
         messageLabel = textContent;
       } else {
@@ -978,6 +1033,7 @@ export function createRoutes(deps: RouteDependencies): express.Router {
           message: messageLabel,
           messageType: msgType,
           ...(outboundMediaUrl ? { mediaUrl: outboundMediaUrl } : {}),
+          ...(sentByBot ? { autoReply: true } : {}),
         },
       });
 

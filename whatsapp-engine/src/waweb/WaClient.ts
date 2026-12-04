@@ -98,6 +98,7 @@ export interface WaClientEvents {
     poll?: NormalizedMessage['poll'];
     event?: NormalizedMessage['event'];
     invite?: NormalizedMessage['invite'];
+    button?: NormalizedMessage['button'];
     text?: string;
     type?: string;
     body?: string;
@@ -106,6 +107,7 @@ export interface WaClientEvents {
     longitude?: number;
     quotedMessageId?: string;
     quotedParticipant?: string;
+    adContext?: NormalizedMessage['adContext'];
     isForwarded?: boolean;
     mentionedJids?: string[];
     pin?: { action: 'pin' | 'unpin'; messageId?: string; remoteJid?: string };
@@ -706,6 +708,7 @@ export class WaClient extends EventEmitter {
               poll: norm.poll,
               event: norm.event,
               invite: norm.invite,
+              button: norm.button,
               text: norm.type === 'text' ? norm.body : undefined,
               type: norm.type,
               body: norm.body,
@@ -714,6 +717,7 @@ export class WaClient extends EventEmitter {
               longitude: norm.longitude,
               quotedMessageId: norm.quotedMessageId,
               quotedParticipant: norm.quotedParticipant,
+              adContext: norm.adContext,
               isForwarded: norm.isForwarded,
               mentionedJids: norm.mentionedJids,
               pin: norm.pin,
@@ -3107,6 +3111,7 @@ export class WaClient extends EventEmitter {
     message: Record<string, unknown>,
     stanzaType?: 'text' | 'media',
     contextInfo?: Record<string, unknown>,
+    sendOpts?: { aiLabel?: boolean },
   ): Promise<{ id: string }> {
     if (!this.creds.me) {
       throw new Error('Not authenticated — pair the device first');
@@ -3293,6 +3298,16 @@ export class WaClient extends EventEmitter {
       },
       content: [{ tag: 'participants', attrs: {}, content: participants }],
     };
+
+    // AI badge — a <bot biz_bot='1'/> stanza node is how WhatsApp marks
+    // business AI replies (the "AI ✦" label under the bubble). It MUST ride
+    // with an empty <biz/> sibling — a bare <bot> without biz gets the
+    // message silently dropped server-side (acked as sent, never fanned
+    // out). 1:1 sends only; groups take sendGroupMessage.
+    if (sendOpts?.aiLabel) {
+      (stanza.content as BinaryNode[]).push({ tag: 'bot', attrs: { biz_bot: '1' } });
+      (stanza.content as BinaryNode[]).push({ tag: 'biz', attrs: {} });
+    }
 
     if (shouldIncludeDeviceIdentity && this.creds.account) {
       const account = { ...(this.creds.account as Record<string, unknown>) };

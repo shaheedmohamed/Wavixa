@@ -129,6 +129,7 @@ export class WebhookDispatcher {
         latitude: p.data.latitude ?? null,
         longitude: p.data.longitude ?? null,
         replyToId: p.data.replyToId || null,
+        adContext: p.data.adContext || null,
         isForwarded: p.data.isForwarded || false,
         mentionedJids: p.data.mentionedJids || [],
         pin: p.data.pin || null,
@@ -138,6 +139,7 @@ export class WebhookDispatcher {
         poll: p.data.poll || null,
         event: p.data.event || null,
         invite: p.data.invite || null,
+        button: p.data.button || null,
         msgTimestamp: p.data.msgTimestamp || null,
         timestamp: p.timestamp,
       });
@@ -277,6 +279,7 @@ export class WebhookDispatcher {
         message: p.data.message,
         messageType: p.data.messageType || 'text',
         ...(p.data.mediaUrl ? { mediaUrl: p.data.mediaUrl } : {}),
+        ...(p.data.autoReply ? { autoReply: true } : {}),
         status: 'sent',
         timestamp: p.timestamp,
       });

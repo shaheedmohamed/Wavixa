@@ -595,8 +595,9 @@ export class Session {
     to: string,
     text: string,
     contextInfo?: Record<string, unknown>,
+    sendOpts?: { aiLabel?: boolean },
   ): Promise<{ id: string }> {
-    return this.sendWAMessage(to, { conversation: text }, contextInfo);
+    return this.sendWAMessage(to, { conversation: text }, contextInfo, undefined, sendOpts);
   }
 
   /**
@@ -606,6 +607,8 @@ export class Session {
     to: string,
     message: Record<string, unknown>,
     contextInfo?: Record<string, unknown>,
+    stanzaType?: 'text' | 'media',
+    sendOpts?: { aiLabel?: boolean },
   ): Promise<{ id: string }> {
     const state = this.stateMachine.getState();
     if (state !== 'READY' && state !== 'CONNECTED') {
@@ -614,7 +617,7 @@ export class Session {
     if (!this.waClient) {
       throw new Error('WhatsApp client not initialized');
     }
-    return this.waClient.sendWAMessage(to, message, undefined, contextInfo);
+    return this.waClient.sendWAMessage(to, message, stanzaType, contextInfo, sendOpts);
   }
 
   /**
