@@ -13,3 +13,8 @@ Schedule::command('backup:database')->dailyAt('02:00');
 // Safety net: keep whatsapp_sessions in sync with the node service so OTP
 // messages are never routed to a device that is no longer connected.
 Schedule::command('whatsapp:sync-sessions')->everyMinute()->withoutOverlapping();
+
+// Media rows that only carry CDN coords (media_meta) heal through the engine
+// in the background — without this they sit as blank bubbles until a lucky
+// lazy view. The command bounds each pass; the job caps retries per row.
+Schedule::command('crm:resolve-pending-media')->everyMinute()->withoutOverlapping();

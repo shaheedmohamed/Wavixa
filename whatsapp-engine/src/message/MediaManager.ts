@@ -168,18 +168,31 @@ export class MediaManager {
     mimetype?: string;
   }): Promise<string | null> {
     try {
-      const downloadUrl = opts.directPath
-        ? `https://mmg.whatsapp.net${opts.directPath}`
-        : opts.url;
-      if (!downloadUrl) return null;
+      const candidates = [
+        opts.directPath ? `https://mmg.whatsapp.net${opts.directPath}` : undefined,
+        opts.url,
+      ].filter((u): u is string => Boolean(u));
 
-      const resp = await axios.get(downloadUrl, {
-        responseType: 'arraybuffer',
-        timeout: 45000,
-        maxContentLength: 100 * 1024 * 1024,
-      });
+      let encryptedBuf: Buffer | null = null;
+      let lastErr: unknown = null;
+      for (const downloadUrl of candidates) {
+        try {
+          const resp = await axios.get(downloadUrl, {
+            responseType: 'arraybuffer',
+            timeout: 45000,
+            maxContentLength: 100 * 1024 * 1024,
+          });
+          encryptedBuf = Buffer.from(resp.data);
+          break;
+        } catch (err) {
+          lastErr = err;
+        }
+      }
+      if (!encryptedBuf) {
+        if (lastErr) throw lastErr;
+        return null;
+      }
 
-      const encryptedBuf = Buffer.from(resp.data);
       const mediaKeyBuf = Buffer.from(opts.mediaKey);
       const decrypted = MediaManager.decryptMedia(encryptedBuf, mediaKeyBuf, opts.type);
 
