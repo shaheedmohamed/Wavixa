@@ -105,7 +105,7 @@ class MetaTestConnectController extends Controller
     public function embeddedSignupCallback(Request $request): JsonResponse
     {
         $data = $request->validate([
-            'code' => 'required|string|max:4096',
+            'code' => 'nullable|string|max:4096',
             'waba_id' => 'nullable|string|max:64',
             'phone_number_id' => 'nullable|string|max:64',
             'event' => 'nullable|string|max:64',
@@ -115,6 +115,33 @@ class MetaTestConnectController extends Controller
         $manager = new MetaTestConnectionManager(Auth::id());
 
         try {
+            if (empty($data['code'])) {
+                $wabaId = $data['waba_id'] ?? ($data['session_info']['waba_id'] ?? null);
+                if (empty($wabaId)) {
+                    return response()->json([
+                        'success' => false,
+                        'message' => 'Meta did not return an authorization code. Please try connecting again.',
+                    ], 422);
+                }
+
+                $connection = $manager->recordPendingEmbeddedSignup(
+                    Auth::id(),
+                    $data['session_info'] ?? null,
+                    $wabaId,
+                    $data['phone_number_id'] ?? ($data['session_info']['phone_number_id'] ?? null),
+                    $data['event'] ?? null
+                );
+
+                return response()->json([
+                    'success' => true,
+                    'data' => [
+                        'status' => $connection->status,
+                        'pending' => true,
+                        'onboarding_type' => $connection->onboarding_type,
+                    ],
+                ]);
+            }
+
             $connection = $manager->handleEmbeddedSignupCallback(
                 Auth::id(),
                 $data['code'],

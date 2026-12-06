@@ -195,6 +195,50 @@ class MetaTestConnectionManager
      * code is exchanged server-to-server; WABA/phone IDs from the session are
      * treated only as hints — the actual data is fetched from Meta.
      */
+    /**
+     * Record a signup that Meta completed but FB.login returned no code for —
+     * happens when the user dismisses the dialog on the final "setup complete"
+     * screen (the WABA is already shared to our app by then). We keep the WABA
+     * hint so the UI can ask for one more click; the next run exchanges a real
+     * code and replaces this row via updateOrCreate on user_id.
+     */
+    public function recordPendingEmbeddedSignup(
+        int $userId,
+        ?array $sessionInfo,
+        string $wabaId,
+        ?string $phoneNumberId = null,
+        ?string $event = null
+    ): MetaTestConnection {
+        Log::info('meta embedded_signup_pending', [
+            'user_id' => $userId,
+            'event' => $event,
+            'waba_id' => $wabaId,
+            'phone_number_id' => $phoneNumberId,
+        ]);
+
+        // Never downgrade an already-connected row: a code-less callback can
+        // arrive after a successful one (re-clicked dialog, double POST).
+        $existing = MetaTestConnection::where('user_id', $userId)->first();
+        if ($existing && $existing->status === MetaTestConnection::STATUS_CONNECTED) {
+            return $existing;
+        }
+
+        $connection = MetaTestConnection::updateOrCreate(
+            ['user_id' => $userId],
+            [
+                'waba_id' => $wabaId,
+                'status' => MetaTestConnection::STATUS_PENDING,
+                'connection_type' => MetaTestConnection::CONNECTION_TYPE_META_CLOUD_API,
+                'onboarding_type' => self::mapOnboardingType($event),
+                'signup_event' => $event,
+                'session_info' => $sessionInfo,
+                'error_message' => 'Signup completed on Meta but no authorization code was returned. Click connect once more to finish.',
+            ]
+        );
+
+        return $connection;
+    }
+
     public function handleEmbeddedSignupCallback(
         int $userId,
         string $code,

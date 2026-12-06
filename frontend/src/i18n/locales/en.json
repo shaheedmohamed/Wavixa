@@ -1027,6 +1027,7 @@
       "err_sdk": "Could not load the Meta SDK. Check your connection and try again.",
       "err_flow": "Meta reported an error during signup. Please try again.",
       "err_generic": "Could not complete the Meta connection. Please try again.",
+      "err_pending": "Signup completed on Meta — click connect once more to finish.",
       "coex_title": "Link the WhatsApp Business app (Coexistence)",
       "coex_desc": "Use the same number on the WhatsApp Business app and this platform together — app messages appear here and platform messages appear in the app, with no ban and no lost chats.",
       "coex_btn": "Link app via Meta",

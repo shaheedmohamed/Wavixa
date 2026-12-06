@@ -153,8 +153,21 @@ export function openMetaEmbeddedSignup({ appId, apiVersion, configId, featureTyp
         return;
       }
 
+      // Meta completed its side (WABA shared to our app) but the dialog was
+      // dismissed on the final screen before a code was issued — common on
+      // mobile. Resolve with code=null so the backend can record the pending
+      // signup and the UI can ask for one more click.
       if (finishEvent === 'ERROR') {
         fail('meta_flow_error');
+      } else if (lastSessionInfo && lastSessionInfo.waba_id) {
+        settled = true;
+        cleanup();
+        resolve({
+          code: null,
+          sessionInfo: lastSessionInfo,
+          event: finishEvent,
+          events,
+        });
       } else {
         fail('cancelled');
       }

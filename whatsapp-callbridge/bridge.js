@@ -1353,6 +1353,15 @@ setInterval(async () => {
       const peer = callPeer; callPeer = null; callIsVideo = false;
       setCallState('idle', { reason: 'dial-timeout', peer });
     }
+    // an offer that stays in pendingOffers past its freshness window stops
+    // counting as "fresh" but also never triggers the offer-gone branch —
+    // callState then rings 'incoming' forever, and every CRM /state or app
+    // syncFromBridge sees a phantom call that re-rings the app. Real WA
+    // calls ring <60s before auto-terminate; sweep anything older.
+    if (callState === 'incoming' && Date.now() - incomingSince > 75000) {
+      const peer = callPeer; callPeer = null; callMuted = false; callIsVideo = false;
+      setCallState('idle', { reason: 'incoming-timeout', peer });
+    }
     for (const p of await client.pupBrowser.pages()) {
       if (!/web\.whatsapp\.com/.test(p.url()) || /\/login/.test(p.url())) continue;
       const r = await p.evaluate('try{window.__cbInstallWalog&&window.__cbInstallWalog()}catch(e){String(e)}').catch(() => null);
@@ -1477,7 +1486,7 @@ async function main() {
   const app = express();
   app.use(express.json({ limit: '8mb' }));
 
-  app.get('/state', (_req, res) => res.json({ ready: sessionReady, online: waOnline, callState, peer: callPeer, muted: callMuted, video: callIsVideo, phone: PHONE }));
+  app.get('/state', (_req, res) => res.json({ ready: sessionReady, online: waOnline, callState, peer: callPeer, muted: callMuted, video: callIsVideo, phone: PHONE, incomingSince }));
   app.get('/events', async (_req, res) => {
     try { res.json(await client.pupPage.evaluate('window.__cb.events.slice(-300)')); }
     catch (e) { res.json({ err: e.message }); }

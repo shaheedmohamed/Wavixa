@@ -12,6 +12,14 @@ chown -R www-data:www-data /var/www/Wavixa/backend/public
 nginx -s reload
 ```
 
+**Only this project's dist goes into `backend/public/`** (burned 2026-12-06): a
+CRM build (`/var/www/WavixaCRM/frontend/dist`, vite `base:'/crm-static/'`) was
+copied here on 2026-11-14 — its `index.html` pointed at
+`/crm-static/assets/index-<hash>.js`, which aliases to the CRM dist dir. The
+next CRM rebuild (11-30) wiped that hash → bundle 404 → wavixa.net stuck on
+the boot splash forever. Sanity check after copying: `index.html` must
+reference `/assets/…`, never `/crm-static/…`.
+
 ### Production API Base URL
 
 The frontend uses `VITE_API_BASE_URL`. For production, this must be set to the relative path `/api` because the Laravel backend is served on the same domain via Nginx.
@@ -133,6 +141,42 @@ numbers, and templates in `meta_test_*` tables.
   — `PublicMetaWhatsAppController`. Credits consumed via `SubscriptionService`.
 - The older `meta_whatsapp_*` tables + `/api/whatsapp/cloud/*` routes are a dormant
   duplicate; the UI points at the meta-test module (Devices.vue calls `/meta-test/*`).
+
+### «البياع» seller bot on the Cloud API (ported from CRM 2026-12-07)
+
+The Trendat sales bot lives in `app/Modules/MetaTest/` — same logic as
+`/var/www/WavixaCRM/backend/app/Services/SellerBot/` but wired to Meta messages:
+
+- **Schema** (`seller_bot_*` tables): `settings.phone_number_id` →
+  `meta_test_phone_numbers.id` (NOT whatsapp_sessions). `conversations` keyed
+  `(phone_number_id, contact_jid)` where `contact_jid` = customer wa_id digits —
+  the row doubles as the thread peer and carries `contact_phone/name` +
+  `ai_disabled_until` (human takeover, was on whatsapp_conversations in CRM).
+  `orders.phone_number_id`, `logs.phone_number_id` follow the same rename.
+- **Dispatch**: `MetaTestWebhookService::processEvent` captures the stored
+  incoming `MetaTestMessage` and queues `ProcessSellerBotMessageJob` delayed 8s
+  (burst-batching merges rapid fragments via `last_incoming_id` cursor).
+  `wavixa-queue.service` MUST be restarted after code changes.
+- **Coexistence echo**: messages the owner sends from the WhatsApp Business
+  app arrive with `from` == own number — the job routes them to
+  `handleOwnerEcho` (stop/resume scan on the `to` peer, never a reply).
+- **24h free-window guard**: `SellerBotService::within24hWindow` checks the
+  peer's last incoming row (<23h) before every send — outside it sends are
+  suppressed (`window_closed` log). Bot NEVER sends paid templates.
+- **Interactive buttons**: `MetaTestMessagingService::sendInteractiveButtons`
+  (≤3 reply buttons). Inbound taps arrive as `interactive.button_reply` /
+  `list_reply` — the job's `extractButton` normalizes to `{id,text}`; tap ids
+  `sbot_confirm_<order>` / `sbot_cancel_<order>` / `sbot_pick_<product>`.
+- **CTWA ads**: Meta sends `message.referral` — `adFromRawPayload` maps it to
+  the CRM's `payload['ad']` shape (`title/body/sourceUrl`) for `resolveAdProduct`.
+- **AI**: OpenRouter first (`services.openrouter`), Gemini fallback. `.env`
+  OPENROUTER_API_KEY here was stale ("User not found") — now shares the CRM key.
+- **Catalog**: `seller-bot:sync-catalog` scheduled every 15 min in
+  `routes/console.php`; live settings row id=1 (user 164, phone id 65,
+  +20 10 98503107 سوق لايف), knowledge + 31 products migrated from CRM.
+- **Push**: `ExpoPushService` doesn't exist here — `pushToOwner` no-ops.
+- The CRM-side bot for the OLD number (session 26 / 201116422782) stays
+  `is_enabled=0` — different number, no double-reply risk.
 
 ## Logging
 

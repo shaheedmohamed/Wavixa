@@ -18,3 +18,7 @@ Schedule::command('whatsapp:sync-sessions')->everyMinute()->withoutOverlapping()
 // in the background — without this they sit as blank bubbles until a lucky
 // lazy view. The command bounds each pass; the job caps retries per row.
 Schedule::command('crm:resolve-pending-media')->everyMinute()->withoutOverlapping();
+
+// «البياع» seller bot (Meta Cloud API path): keep the local catalog mirror
+// warm so the bot always knows the store's real product names/prices.
+Schedule::command('seller-bot:sync-catalog')->everyFifteenMinutes()->withoutOverlapping();

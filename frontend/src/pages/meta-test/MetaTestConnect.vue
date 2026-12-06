@@ -283,6 +283,13 @@ async function startEmbeddedSignup() {
       return;
     }
 
+    if (res.data?.pending) {
+      // Meta finished its side but didn't hand back a code — one more click
+      // on the connect button completes the exchange.
+      error.value = t('meta.connect.err_pending');
+      return;
+    }
+
     connection.value = res.data;
     connected.value = res.data.status === 'connected';
     if (!connected.value) {

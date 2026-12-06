@@ -209,7 +209,10 @@ class MetaTestWebhookService
                     if ($profileName) {
                         $message['_profile_name'] = $profileName;
                     }
-                    $this->messaging->storeIncomingMessage($userId ?? 0, $message, $wabaId ?? '');
+                    $stored = $this->messaging->storeIncomingMessage($userId ?? 0, $message, $wabaId ?? '');
+                    if ($stored) {
+                        $this->dispatchSellerBot($stored);
+                    }
                 }
             }
 
@@ -253,6 +256,32 @@ class MetaTestWebhookService
                 'event_id' => $event->id,
                 'error' => $e->getMessage(),
             ]);
+        }
+    }
+
+    /**
+     * «البياع» seller bot — queue the debounced turn whenever the number an
+     * incoming message landed on has the bot enabled. The job does its own
+     * enabled/burst/window checks, so dispatching is cheap and safe.
+     */
+    protected function dispatchSellerBot(MetaTestMessage $message): void
+    {
+        try {
+            if ($message->direction !== MetaTestMessage::DIRECTION_INCOMING || !$message->phone_number_id) {
+                return;
+            }
+
+            $enabled = \App\Modules\MetaTest\Models\SellerBotSetting::where('phone_number_id', $message->phone_number_id)
+                ->where('is_enabled', true)
+                ->exists();
+            if (!$enabled) {
+                return;
+            }
+
+            \App\Jobs\ProcessSellerBotMessageJob::dispatch($message->id)
+                ->delay(now()->addSeconds(8));
+        } catch (\Throwable $e) {
+            Log::debug('MetaTestWebhookService: seller bot dispatch failed: ' . $e->getMessage());
         }
     }
 

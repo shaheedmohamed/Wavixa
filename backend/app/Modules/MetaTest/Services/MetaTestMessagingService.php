@@ -94,6 +94,91 @@ class MetaTestMessagingService
     }
 
     /**
+     * Send an interactive reply-button message (max 3 buttons, title ≤20
+     * chars each). Session message — only valid inside the 24h window.
+     * $spec: ['title'=>?string,'body'=>string,'footer'=>?string,'buttons'=>[['id'=>..,'text'=>..]]]
+     */
+    public function sendInteractiveButtons(MetaTestPhoneNumber $phone, string $to, array $spec): MetaTestMessage
+    {
+        $connection = $phone->waba->connection;
+
+        if (!$connection) {
+            throw new MetaTestApiException('No connected Meta WhatsApp account found.', 404);
+        }
+
+        if (!$phone->is_active) {
+            throw new MetaTestApiException('Selected phone number is not active.', 400);
+        }
+
+        $body = trim((string) ($spec['body'] ?? ''));
+        if ($body === '') {
+            throw new MetaTestApiException('Interactive body must not be empty.', 400);
+        }
+
+        $buttons = collect($spec['buttons'] ?? [])
+            ->filter(fn ($b) => is_array($b) && ($b['id'] ?? '') !== '' && ($b['text'] ?? '') !== '')
+            ->take(3)
+            ->map(fn ($b) => [
+                'type' => 'reply',
+                'reply' => [
+                    'id' => mb_substr((string) $b['id'], 0, 256),
+                    'title' => mb_substr((string) $b['text'], 0, 20),
+                ],
+            ])
+            ->values()
+            ->all();
+
+        if (!$buttons) {
+            throw new MetaTestApiException('Interactive message needs at least one button.', 400);
+        }
+
+        $interactive = [
+            'type' => 'button',
+            'body' => ['text' => mb_substr($body, 0, 1024)],
+            'action' => ['buttons' => $buttons],
+        ];
+        if (!empty($spec['title'])) {
+            $interactive['header'] = ['type' => 'text', 'text' => mb_substr((string) $spec['title'], 0, 60)];
+        }
+        if (!empty($spec['footer'])) {
+            $interactive['footer'] = ['text' => mb_substr((string) $spec['footer'], 0, 60)];
+        }
+
+        $result = $this->client->request(
+            'POST',
+            "/{$phone->meta_phone_number_id}/messages",
+            [
+                'messaging_product' => 'whatsapp',
+                'recipient_type' => 'individual',
+                'to' => $this->normalizePhone($to),
+                'type' => 'interactive',
+                'interactive' => $interactive,
+            ],
+            $connection->access_token
+        );
+
+        $bodyText = (($spec['title'] ?? '') ? $spec['title'] . "\n" : '') . $body;
+        $message = MetaTestMessage::create([
+            'user_id' => $phone->user_id,
+            'api_key_id' => $this->apiKeyId,
+            'phone_number_id' => $phone->id,
+            'meta_message_id' => $result['messages'][0]['id'] ?? null,
+            'direction' => MetaTestMessage::DIRECTION_OUTGOING,
+            'from_phone' => $phone->phone_number,
+            'to_phone' => $this->normalizePhone($to),
+            'body' => $bodyText,
+            'message_type' => 'interactive',
+            'raw_payload' => array_merge($result, ['bot' => true, 'interactive' => $interactive]),
+            'status' => MetaTestMessage::STATUS_SENT,
+            'sent_at' => now(),
+        ]);
+
+        $this->mirrorToWhatsAppLog($message, '[أزرار] ' . $bodyText);
+
+        return $message;
+    }
+
+    /**
      * Send an approved template message. Works for marketing or first message.
      */
     public function sendTemplateMessage(MetaTestPhoneNumber $phone, string $to, MetaTestTemplate $template, array $components = []): MetaTestMessage
