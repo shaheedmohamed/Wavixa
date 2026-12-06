@@ -480,6 +480,42 @@ Decrypt-side edge still open: repeated `skmsg iteration N already
 consumed` on incoming group messages (ratchet bookkeeping when the same
 author key-id is re-distributed) — logged, not yet fixed.
 
+### "Waiting for this message" on recipients — stale server prekey pool (2026-12-06)
+
+Engine-sent messages arriving as WhatsApp's undecryptable placeholder
+("Waiting for this message / Mesaj bekleniyor") on the recipient's phone,
+retry receipts flooding in with "unknown/expired message":
+
+1. **Server prekey pool can outlive our private halves.** Peers build
+   sessions to us by fetching our server-side bundle; `uploadPreKeysToServerIfRequired`
+   only re-uploaded when the server count ≤5, so a pool pushed under an
+   older creds generation (whose private prekeys we no longer hold) gets
+   served forever → every new peer pkmsg to us → `Key used already or
+   never filled`. Now `creds.lastPreKeyUploadAt` stamps each upload and a
+   full 812-bundle rewrite happens when the stamp is missing/>7d.
+   One-time heal 2026-12-06: `POST /internal/prekeys/refresh` 812 keys on
+   BOTH live sessions + purged the mutual `signalSessions` entries between
+   the two hosted accounts (pharmacy lid `215998300987565*` ↔ store lid
+   `274641952219173*`) so they re-establish on fresh bundles.
+
+2. **Peer/protocol sends were unresendable.** `sendPeerProtocolMessage`
+   msgIds weren't in `sentMessageCache` → every own-device retry for them
+   logged "unknown/expired" and died. Peer sends are now cached with
+   `peer:true` and `handleRetryReceipt` resends them in the original
+   bare-enc `category:'peer'` shape (never `deviceSentMessage`-wrapped).
+   Note: retries "for unknown msgIds" are usually for PHONE-sent messages
+   (the phone answers its own retries) — expected noise, not a bug.
+
+3. **Retry heals in ~1s when answered.** Verified: fresh send → recipient
+   phone retried once → resend pkmsg → `read`. One device lane (store
+   primary `274641952219173:0`) still needs one retry per message — stale
+   session record lives on THEIR phone, self-heals per message; burns out
+   as the phone rotates its record. Burnt "waiting" bubbles from before
+   the fix re-request on chat-open and fill once resend works.
+
+4. `sendWAMessage` now attaches `device-identity` on every enc stanza
+   (not only pkmsg) — recipient apps re-verify our ADV identity faster.
+
 ### Incoming message loss — decrypt failures × socket flaps (2026-11-30)
 
 "Messages exist in WhatsApp but never appear in the CRM" traces to three

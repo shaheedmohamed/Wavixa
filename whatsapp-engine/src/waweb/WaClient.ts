@@ -894,6 +894,9 @@ export class WaClient extends EventEmitter {
       message: Record<string, unknown>;
       stanzaType: string;
       ts: number;
+      /** Peer/protocol traffic — resend keeps the bare-enc category='peer'
+       *  shape and must NOT wrap the payload in deviceSentMessage. */
+      peer?: boolean;
     }
   >();
   private readonly retryAttempts = new Map<string, number>();
@@ -960,12 +963,14 @@ export class WaClient extends EventEmitter {
     destinationJid: string,
     message: Record<string, unknown>,
     stanzaType: string,
+    peer = false,
   ): void {
     this.sentMessageCache.set(msgId, {
       destinationJid,
       message,
       stanzaType,
       ts: Date.now(),
+      ...(peer ? { peer: true } : {}),
     });
     // Keep the cache bounded — entries are only useful while WhatsApp may
     // still issue retry receipts for them.
@@ -1160,6 +1165,32 @@ export class WaClient extends EventEmitter {
       logger.info({ msgId, requesterJid, encType: type }, 'retry receipt: sending group resend');
       await this.sendNode(stanza);
       logger.info({ msgId, requesterJid, attempts }, 're-sent group message with embedded SKDM');
+      return;
+    }
+
+    // Peer/protocol resends keep their original shape — a bare <enc> on a
+    // category='peer' stanza, never wrapped in <participants> or
+    // deviceSentMessage. Wrapping would deliver an undisplayable protocol
+    // blob to the requesting own-device.
+    if (cached.peer) {
+      const bytes = await this.encodeWAMessage(cached.message);
+      const cipher = new SessionCipher(this.signalStore, requesterJid);
+      const { type, body } = await cipher.encrypt(bytes);
+      await this.sendNode({
+        tag: 'message',
+        attrs: {
+          id: msgId,
+          to: jidEncode(decoded.user, decoded.server),
+          type: 'text',
+          category: 'peer',
+          push_priority: 'high_force',
+        },
+        content: [
+          { tag: 'enc', attrs: { v: '2', type }, content: body },
+          { tag: 'meta', attrs: { appdata: 'default' } },
+        ],
+      });
+      logger.info({ msgId, requesterJid, encType: type, attempts }, 're-sent peer message after retry receipt');
       return;
     }
 
@@ -2256,6 +2287,7 @@ export class WaClient extends EventEmitter {
     await this.query(node);
     this.creds.nextPreKeyId = startId + count;
     this.creds.firstUnuploadedPreKeyId = this.creds.nextPreKeyId;
+    this.creds.lastPreKeyUploadAt = Date.now();
     // Safety bound only — server-published keys must live until a peer uses
     // them, so the cap is generous (8k keys ≈ ~1.5 MB, years of uploads).
     const bulkIds = Object.keys(this.creds.preKeys || {});
@@ -2281,8 +2313,15 @@ export class WaClient extends EventEmitter {
   private async uploadPreKeysToServerIfRequired(): Promise<void> {
     try {
       const preKeyCount = await this.getAvailablePreKeysOnServer();
-      if (preKeyCount <= 5) {
-        await this.uploadPreKeys(preKeyCount === 0 ? 812 : 30);
+      // The server count alone can't detect a pool uploaded under a dead
+      // creds generation (private halves we no longer hold) — force a full
+      // bundle rewrite when we've never stamped an upload or the last one
+      // is over a week old, so stale pools get replaced instead of living
+      // forever and producing permanent "waiting for this message" on peers.
+      const lastUpload = this.creds.lastPreKeyUploadAt || 0;
+      const stale = Date.now() - lastUpload > 7 * 24 * 60 * 60 * 1000;
+      if (preKeyCount <= 5 || stale) {
+        await this.uploadPreKeys(preKeyCount === 0 || stale ? 812 : 30);
       }
     } catch {
       // non-fatal
@@ -3318,7 +3357,11 @@ export class WaClient extends EventEmitter {
         const bytes = await this.encodeWAMessage(msg);
         const cipher = new SessionCipher(this.signalStore, deviceJid);
         const { type, body } = await cipher.encrypt(bytes);
-        if (type === 'pkmsg') shouldIncludeDeviceIdentity = true;
+        // Always ride device-identity: a recipient whose session toward us
+        // went stale (device-id reuse across re-pairings) rejects the enc
+        // node outright — "Waiting for this message" — until it re-verifies
+        // our ADV identity, which it only sees on stanzas that carry it.
+        if (type === 'pkmsg' || type === 'msg') shouldIncludeDeviceIdentity = true;
         return {
           tag: 'to',
           attrs: { jid: deviceJid },
@@ -3661,6 +3704,7 @@ export class WaClient extends EventEmitter {
         const { type, body } = await cipher.encrypt(bytes);
 
         const msgId = this.generateMessageId();
+        this.cacheSentMessage(msgId, jidEncode(t.user, t.server), { protocolMessage }, 'text', true);
         await this.query(
           {
             tag: 'message',

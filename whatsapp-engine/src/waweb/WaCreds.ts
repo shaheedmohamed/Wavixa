@@ -39,6 +39,9 @@ export interface WaCreds {
   /** Pre-keys issued inside retry receipts — valid only for the peer's
    *  immediate resend, so bounded to the newest few hundred. */
   retryPreKeys?: Record<string, IKeyPair>;
+  /** Last time we pushed a key bundle to the server — a missing/stale stamp
+   *  means the served pool may predate this creds generation. */
+  lastPreKeyUploadAt?: number;
   lastAccountSyncTimestamp?: number;
   myAppStateKeyId?: string;
   /** App-state sync keys pushed by the primary — keyId (base64) → keyData (base64). */
