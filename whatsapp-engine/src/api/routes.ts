@@ -355,6 +355,9 @@ export function createRoutes(deps: RouteDependencies): express.Router {
         for (const m of payload.lidMappings || []) {
           if (m?.lid && m?.pn && !lidResolved.has(m.lid)) lidResolved.set(m.lid, m.pn);
         }
+        // The history chunk's own PN↔LID pairs feed the live resolution
+        // cache — later sends to those contacts never need a usync lookup.
+        client?.seedLidMappings(payload.lidMappings || []);
 
         // Bound the payload before it is fanned out to webhooks — each
         // conversation carries at most its most recent messages.
@@ -860,6 +863,16 @@ export function createRoutes(deps: RouteDependencies): express.Router {
       return;
     }
 
+    // Callers that already know the destination's PN↔LID pair (the CRM's
+    // whatsapp_lid_mappings table) pass it straight through — the live
+    // `lid` usync lookup drops whole batches on one bad user node, so a
+    // known-good mapping must seed the cache instead of re-querying.
+    if (req.body.lid && req.body.pn) {
+      session.getClient()?.seedLidMappings([
+        { lid: String(req.body.lid), pn: String(req.body.pn) },
+      ]);
+    }
+
     // 1. Opt-in consent enforcement (Spec item 17)
     const consent = consentManager.canSend(to);
     if (!consent.allowed) {
@@ -1055,7 +1068,7 @@ export function createRoutes(deps: RouteDependencies): express.Router {
 
   // Send Reaction endpoint
   router.post(['/internal/messages/reaction', '/api/whatsapp/send-reaction'], async (req: Request, res: Response) => {
-    const { userId, sessionId: reqSessionId, to, messageId, emoji, fromMe, participant } = req.body;
+    const { userId, sessionId: reqSessionId, to, messageId, emoji, fromMe, participant, lid, pn } = req.body;
     const sessionId = reqSessionId || String(userId);
 
     if (!sessionId || !to || !messageId) {
@@ -1071,6 +1084,12 @@ export function createRoutes(deps: RouteDependencies): express.Router {
         message: `Session is not connected to WhatsApp (state: ${sessionState || 'missing'})`,
       });
       return;
+    }
+
+    if (lid && pn) {
+      session.getClient()?.seedLidMappings([
+        { lid: String(lid), pn: String(pn) },
+      ]);
     }
 
     try {
@@ -1095,7 +1114,7 @@ export function createRoutes(deps: RouteDependencies): express.Router {
 
   // "Delete for everyone" endpoint — sends a protocolMessage REVOKE.
   router.post(['/internal/messages/delete', '/api/whatsapp/delete-message'], async (req: Request, res: Response) => {
-    const { userId, sessionId: reqSessionId, to, messageId } = req.body;
+    const { userId, sessionId: reqSessionId, to, messageId, lid, pn } = req.body;
     const sessionId = reqSessionId || String(userId);
 
     if (!sessionId || !to || !messageId) {
@@ -1113,6 +1132,12 @@ export function createRoutes(deps: RouteDependencies): express.Router {
       return;
     }
 
+    if (lid && pn) {
+      session.getClient()?.seedLidMappings([
+        { lid: String(lid), pn: String(pn) },
+      ]);
+    }
+
     try {
       const result = await session.sendRevokeMessage(to, { messageId, fromMe: true });
       res.json({ success: true, messageId: result.id });
@@ -1127,7 +1152,7 @@ export function createRoutes(deps: RouteDependencies): express.Router {
   // "Edit message" — protocolMessage{type: MESSAGE_EDIT} keyed at the
   // original stanza; every device swaps the bubble text in place.
   router.post(['/internal/messages/edit', '/api/whatsapp/edit-message'], async (req: Request, res: Response) => {
-    const { userId, sessionId: reqSessionId, to, messageId, message } = req.body;
+    const { userId, sessionId: reqSessionId, to, messageId, message, lid, pn } = req.body;
     const sessionId = reqSessionId || String(userId);
 
     if (!sessionId || !to || !messageId || typeof message !== 'string' || !message.trim()) {
@@ -1143,6 +1168,12 @@ export function createRoutes(deps: RouteDependencies): express.Router {
         message: `Session is not connected to WhatsApp (state: ${sessionState || 'missing'})`,
       });
       return;
+    }
+
+    if (lid && pn) {
+      session.getClient()?.seedLidMappings([
+        { lid: String(lid), pn: String(pn) },
+      ]);
     }
 
     try {

@@ -467,6 +467,9 @@ const HOOKS_SRC = `
   C.sendAudioOut = (i16) => {
     if (C.audioWs && C.audioWs.readyState === 1) {
       try {
+        // Same backpressure guard as the bridge fan-out — a congested socket
+        // drops blocks rather than queueing seconds of stale audio.
+        if (C.audioWs.bufferedAmount > 65536) return;
         const src = new Uint8Array(i16.buffer, i16.byteOffset, i16.byteLength);
         const f = new Uint8Array(src.length + 1);
         f[0] = 1; f.set(src, 1);
@@ -1537,8 +1540,10 @@ async function main() {
           } catch (e) {}
           return;
         }
-        // downlink: WhatsApp audio/video → all CRM clients
-        for (const c of wsClients) { if (c.readyState === 1) c.send(data); }
+        // downlink: WhatsApp audio/video → all CRM clients. bufferedAmount
+        // cap — a stalled client socket must not keep queueing seconds of
+        // audio; dropping keeps the stream live instead of growing lag.
+        for (const c of wsClients) { if (c.readyState === 1 && c.bufferedAmount < 65536) c.send(data); }
       });
       ws.on('close', () => { pageSockets.delete(ws); log('ws page gone', pageSockets.size); });
       ws.on('error', () => {});
@@ -1552,9 +1557,9 @@ async function main() {
       if (isBinary) {
         const tag = data[0];
         if (tag === 2 || tag === 3) {
-          if (callState !== 'idle') for (const p of pageSockets) { if (p.readyState === 1) p.send(data); }
+          if (callState !== 'idle') for (const p of pageSockets) { if (p.readyState === 1 && p.bufferedAmount < 65536) p.send(data); }
         } else if (callState === 'active') {
-          for (const p of pageSockets) { if (p.readyState === 1) p.send(data); }
+          for (const p of pageSockets) { if (p.readyState === 1 && p.bufferedAmount < 65536) p.send(data); }
         }
         return;
       }

@@ -588,6 +588,9 @@ export class WaClient extends EventEmitter {
                   node.attrs.sender_pn || node.attrs.participant_pn;
                 if (revokeChat.endsWith('@lid')) {
                   if (senderPnAttr) {
+                    this.seedLidMappings([
+                      { lid: revokeChat, pn: `${String(senderPnAttr).split('@')[0]}@s.whatsapp.net` },
+                    ]);
                     revokeChat = `${String(senderPnAttr).split('@')[0]}@s.whatsapp.net`;
                   } else {
                     try {
@@ -679,6 +682,7 @@ export class WaClient extends EventEmitter {
               if (senderPnRaw) {
                 lidJid = chatJid;
                 chatJid = `${String(senderPnRaw).split('@')[0]}@s.whatsapp.net`;
+                this.seedLidMappings([{ lid: lidJid, pn: chatJid }]);
               } else {
                 try {
                   const pn = (await this.resolveLidUsers([chatJid])).get(chatJid);
@@ -688,6 +692,16 @@ export class WaClient extends EventEmitter {
                   }
                 } catch { /* keep the LID form */ }
               }
+            }
+            // Group senders ride as `participant` — their pn/lid twin attrs
+            // seed the mapping cache the same way 1:1 chat senders do.
+            if (senderPnRaw && senderLidAttr) {
+              this.seedLidMappings([
+                {
+                  lid: stripDevice(senderLidAttr),
+                  pn: `${String(senderPnRaw).split('@')[0]}@s.whatsapp.net`,
+                },
+              ]);
             }
 
             this.emit('message', {
@@ -2319,7 +2333,10 @@ export class WaClient extends EventEmitter {
    * 'lid' protocol query. Results are cached — unknown/unresolvable LIDs
    * cache as null so repeated lookups stay cheap.
    */
-  public async resolveLidUsers(lidJids: string[]): Promise<Map<string, string>> {
+  public async resolveLidUsers(
+    lidJids: string[],
+    timeoutMs = WaClient.LID_RESOLVE_TIMEOUT_MS,
+  ): Promise<Map<string, string>> {
     const resolved = new Map<string, string>();
     const toFetch: string[] = [];
     for (const jid of lidJids) {
@@ -2336,38 +2353,46 @@ export class WaClient extends EventEmitter {
     }
     if (!toFetch.length) return resolved;
 
-    try {
-      const result = await this.query({
-        tag: 'iq',
-        attrs: { to: S_WHATSAPP_NET, type: 'get', xmlns: 'usync' },
-        content: [
-          {
-            tag: 'usync',
-            attrs: {
-              context: 'interactive',
-              mode: 'query',
-              sid: this.generateMessageTag(),
-              last: 'true',
-              index: '0',
+    // One unresolvable <user> node (stale @lid, malformed PN, non-migrated
+    // account) makes WhatsApp silently drop the WHOLE iq — no result stanza
+    // ever comes back, so a single poison in a big batch used to stall every
+    // resolution for the full timeout. Query in small chunks; a timed-out
+    // chunk retries member-by-member in parallel, and terminal single misses
+    // cache `null` just like the success path does — a dead jid pays ONE
+    // timeout, not one per send.
+    const runQuery = async (jids: string[]): Promise<Map<string, string>> => {
+      const found = new Map<string, string>();
+      const result = await this.query(
+        {
+          tag: 'iq',
+          attrs: { to: S_WHATSAPP_NET, type: 'get', xmlns: 'usync' },
+          content: [
+            {
+              tag: 'usync',
+              attrs: {
+                context: 'interactive',
+                mode: 'query',
+                sid: this.generateMessageTag(),
+                last: 'true',
+                index: '0',
+              },
+              content: [
+                {
+                  tag: 'query',
+                  attrs: {},
+                  content: [{ tag: 'lid', attrs: {} }],
+                },
+                {
+                  tag: 'list',
+                  attrs: {},
+                  content: jids.map((jid) => ({ tag: 'user', attrs: { jid } })),
+                },
+              ],
             },
-            content: [
-              {
-                tag: 'query',
-                attrs: {},
-                content: [
-                  { tag: 'devices', attrs: { version: '2' } },
-                  { tag: 'lid', attrs: {} },
-                ],
-              },
-              {
-                tag: 'list',
-                attrs: {},
-                content: toFetch.map((jid) => ({ tag: 'user', attrs: { jid } })),
-              },
-            ],
-          },
-        ],
-      });
+          ],
+        },
+        timeoutMs,
+      );
 
       if (DEBUG_STANZAS) {
         logger.info(
@@ -2402,18 +2427,69 @@ export class WaClient extends EventEmitter {
           }
         }
       }
-      for (const jid of toFetch) {
+      for (const jid of jids) {
         const counterpart = (jid.endsWith('@lid') ? byLid : byPn).get(jid) || null;
         this.lidToPnCache.set(jid, counterpart);
         if (counterpart) {
-          resolved.set(jid, counterpart);
+          found.set(jid, counterpart);
           this.lidToPnCache.set(counterpart, jid);
         }
       }
-    } catch (e) {
-      logger.warn({ err: e, lids: toFetch }, 'LID resolution query failed');
+      return found;
+    };
+
+    const isTimeout = (e: unknown) =>
+      e instanceof Error && e.message.includes('timed out');
+
+    for (let i = 0; i < toFetch.length; i += WaClient.LID_RESOLVE_CHUNK) {
+      const chunk = toFetch.slice(i, i + WaClient.LID_RESOLVE_CHUNK);
+      try {
+        for (const [k, v] of await runQuery(chunk)) resolved.set(k, v);
+      } catch (e) {
+        if (!isTimeout(e)) {
+          logger.warn({ err: e, lids: chunk }, 'LID resolution query failed');
+          continue;
+        }
+        if (chunk.length === 1) {
+          this.lidToPnCache.set(chunk[0]!, null);
+          continue;
+        }
+        const singles = await Promise.all(
+          chunk.map(async (jid) => {
+            try {
+              return await runQuery([jid]);
+            } catch (se) {
+              if (isTimeout(se)) this.lidToPnCache.set(jid, null);
+              return null;
+            }
+          }),
+        );
+        for (const m of singles) {
+          if (m) for (const [k, v] of m) resolved.set(k, v);
+        }
+      }
     }
     return resolved;
+  }
+
+  /**
+   * Feed PN↔LID pairs learned outside the usync path (history-sync
+   * lidMappings, inbound sender_pn/sender_lid stanza attrs, caller hints)
+   * straight into the resolution cache — the live `lid` query drops whole
+   * batches on one bad user node, so known-good pairs must never re-query.
+   */
+  public seedLidMappings(
+    pairs: Array<{ lid?: string | null; pn?: string | null }>,
+  ): void {
+    for (const m of pairs) {
+      const dl = m.lid ? jidDecode(String(m.lid)) : undefined;
+      const dp = m.pn ? jidDecode(String(m.pn)) : undefined;
+      if (!dl || !dp) continue;
+      const lidJid = jidEncode(dl.user, 'lid');
+      const pnJid = jidEncode(dp.user, 's.whatsapp.net');
+      this.lidToPnCache.set(lidJid, pnJid);
+      this.lidToPnCache.set(pnJid, lidJid);
+    }
   }
 
   /**
@@ -3147,9 +3223,9 @@ export class WaClient extends EventEmitter {
     let destCounterpart: string | undefined;
     const deviceQueryJids = [destinationJid, meJid];
     try {
-      destCounterpart = (await this.resolveLidUsers([destinationJid])).get(
-        destinationJid,
-      );
+      destCounterpart = (
+        await this.resolveLidUsers([destinationJid], 10_000)
+      ).get(destinationJid);
       if (destCounterpart) {
         deviceQueryJids.push(destCounterpart);
         // A migrated account is addressed by its @lid form end-to-end:
@@ -3167,6 +3243,30 @@ export class WaClient extends EventEmitter {
       } catch { /* one form failing must not kill the other */ }
     }
     const devices = [...deviceSet];
+    // Fallback migration evidence: when the dedicated `lid` usync dies
+    // mid-flight, the devices response itself can still reveal the migrated
+    // identity — a PN query on a migrated account can answer under its @lid
+    // user node, putting every non-me device in lid form. Treat that as
+    // resolved: prefer lid addressing and seed the cache so later sends
+    // skip the dead query entirely.
+    if (!destCounterpart && !destinationJid.endsWith('@lid')) {
+      const nonMe = devices.filter((d) => {
+        const dd = jidDecode(d);
+        if (!dd) return false;
+        return dd.user !== meUser && dd.user !== meLidUser;
+      });
+      const isLidForm = (d: string) => {
+        const s = d.split('@')[1] || '';
+        return s === 'lid' || s === 'hosted.lid';
+      };
+      if (nonMe.length && nonMe.every(isLidForm)) {
+        const lidUser = jidDecode(nonMe[0])!.user;
+        destCounterpart = jidEncode(lidUser, 'lid');
+        stanzaTo = destCounterpart;
+        this.lidToPnCache.set(destinationJid, destCounterpart);
+        this.lidToPnCache.set(destCounterpart, destinationJid);
+      }
+    }
     // Exactly one address form per account in <participants>: a stanza
     // listing the same device under BOTH its PN and LID jid is rejected
     // (ack error 400). LID-migrated accounts take the @lid form (their
@@ -3380,7 +3480,15 @@ export class WaClient extends EventEmitter {
         : meId;
 
     // Member devices — own devices included so they keep a synced copy.
-    const memberJids = meta.participants.map((p) => p.jid).filter(Boolean);
+    // Query each member under the group's OWN addressing form: the stamped
+    // `jid` can disagree with `addressing_mode` (mixed-form metadata), and a
+    // member queried in the wrong form returns devices that the one-form
+    // filter below drops — silently cutting them out of the SKDM fan-out so
+    // they can never decrypt our messages.
+    const wantLid = addressingMode === 'lid';
+    const memberJids = meta.participants
+      .map((p) => (wantLid ? p.lid || p.jid : p.pn || p.jid))
+      .filter((j): j is string => !!j);
     const deviceJids = new Set<string>();
     // One usync <list> carries every member — the old per-member loop fired
     // a sequential query per participant (each up to the 60s query timeout)
@@ -3403,7 +3511,6 @@ export class WaClient extends EventEmitter {
     }
     // One address form per stanza: LID-addressed groups only accept @lid
     // `to` jids — mixing PN forms gets nodes silently dropped.
-    const wantLid = addressingMode === 'lid';
     for (const d of [...deviceJids]) {
       const server = d.split('@')[1] || '';
       const isLidForm = server === 'lid' || server === 'hosted.lid';
@@ -3423,6 +3530,7 @@ export class WaClient extends EventEmitter {
       (d) => !distributedTo[d] && !d.endsWith(':99@s.whatsapp.net'),
     );
     const participantNodes: BinaryNode[] = [];
+    const distributedNow: string[] = [];
     let includeDeviceIdentity = false;
     if (targets.length) {
       const skdmBytes = await this.encodeWAMessage({
@@ -3442,13 +3550,11 @@ export class WaClient extends EventEmitter {
             attrs: { jid: deviceJid },
             content: [{ tag: 'enc', attrs: { v: '2', type }, content: body }],
           });
-          distributedTo[deviceJid] = true;
+          distributedNow.push(deviceJid);
         } catch (e) {
           logger.debug({ deviceJid, err: e }, 'skdm encrypt failed for device');
         }
       }
-      state.distributedTo = distributedTo;
-      this.senderKeyStore.store(SenderKeyStore.name(gid, senderIdentity), state);
     }
 
     const msgId = this.generateMessageId();
@@ -3506,6 +3612,15 @@ export class WaClient extends EventEmitter {
       'outgoing group stanza',
     );
     await this.query(stanza, 25_000);
+    // Mark the SKDM as delivered ONLY after the stanza is acked — marking
+    // pre-send meant a timed-out/flapped send burnt the keys: those devices
+    // were flagged distributed forever and could never decrypt any of our
+    // future group messages (permanently blind members).
+    if (distributedNow.length) {
+      for (const d of distributedNow) distributedTo[d] = true;
+      state.distributedTo = distributedTo;
+      this.senderKeyStore.store(SenderKeyStore.name(gid, senderIdentity), state);
+    }
     return { id: msgId };
   }
 
@@ -3723,6 +3838,8 @@ export class WaClient extends EventEmitter {
    */
   private readonly tcTokenCache = new Map<string, Buffer | null>();
   private static readonly TC_TOKEN_CACHE_MAX = 2000;
+  private static readonly LID_RESOLVE_TIMEOUT_MS = 15_000;
+  private static readonly LID_RESOLVE_CHUNK = 10;
 
   /**
    * Presence updates: 'composing'/'paused' are per-chat chatstate stanzas,

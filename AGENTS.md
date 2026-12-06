@@ -171,6 +171,8 @@ The Trendat sales bot lives in `app/Modules/MetaTest/` — same logic as
   the CRM's `payload['ad']` shape (`title/body/sourceUrl`) for `resolveAdProduct`.
 - **AI**: OpenRouter first (`services.openrouter`), Gemini fallback. `.env`
   OPENROUTER_API_KEY here was stale ("User not found") — now shares the CRM key.
+  `temperature` = 0.5 on both lanes (was CRM's 0.25 — same question produced
+  verbatim repeats); system prompt rule 8 bans repeating prior phrasing.
 - **Catalog**: `seller-bot:sync-catalog` scheduled every 15 min in
   `routes/console.php`; live settings row id=1 (user 164, phone id 65,
   +20 10 98503107 سوق لايف), knowledge + 31 products migrated from CRM.
@@ -422,6 +424,61 @@ Rule of thumb going forward: **any** code path that calls an engine send
 endpoint must check BOTH `$res->successful()` AND `$engineData['success']`
 before writing a row, and the engine must never emit a participants-stanza
 with zero peer `<to>` nodes on non-self chats.
+
+### usync poison-jid drop + sender-key `distributedTo` burn (2026-12-06)
+
+Two more silent-drop mechanisms found chasing "رسايل الموظفين مش بتتبعت":
+
+1. **One unresolvable jid kills a whole usync iq — silently.** Since
+   ~Dec 4, WhatsApp's server sends NO iq reply at all when a `usync`
+   `<list>` contains a jid it can't resolve (stale `@lid`, malformed
+   local-format PN like `1022775489@s.whatsapp.net`, or a non-migrated
+   number in a `lid`/`username` protocol query). `resolveLidUsers` batched
+   ~50 jids with BOTH `<devices version='2'/>` AND `<lid/>` query nodes →
+   every call stalled to the 60s query timeout → each uncached-dest send
+   (`sendWAMessage`/`sendMediaMessage`, reactions, revokes, edits, pins),
+   each incoming @lid message (`dispatchStanza`), and the
+   `chats.read_reconcile` app-state all ate 60s stalls or returned nothing.
+   914 "LID resolution query failed" events Nov 29–Dec 6. `devices`-only
+   usync queries kept working — only the `lid`/`username` protocols died.
+   Fix in `resolveLidUsers`: lid-ONLY `<query>` node (the combined
+   devices+lid shape is what the server now drops), chunked batches, on
+   timeout retry single-jid to isolate the poison, negative-cache dead
+   jids in `lidToPnCache.set(jid, null)`, ~30s timeout. Cache now also
+   seeds from inbound stanza attrs (`sender_pn`/`participant_pn` +
+   `sender_lid`/`participant_lid`), from historySync `lidMappings`, and
+   from a backend `peerLid`/`peerPn` hint `SendWhatsAppMessageJob`/
+   `CrmController` pass from `whatsapp_lid_mappings` (`seedLidMappings`
+   in routes.ts). `sendWAMessage` also treats a dest as LID-migrated when
+   its device query returns `@lid`-form devices even if lid resolution
+   failed — correct `stanzaTo` instead of PN-addressing into a void.
+   `sendGroupMessage` normalizes member JIDs via `getGroupMetadata`
+   participant `lid`/`pn` attrs to the group's `addressing_mode`.
+
+2. **`distributedTo` marked BEFORE send → permanently blind members.**
+   In `sendGroupMessage`, `state.distributedTo[device]=true` was persisted
+   right after each SKDM pairwise-enc node was built — BEFORE
+   `query(stanza)` ran. Any send that failed after that point (ack
+   timeout, socket flap) left those devices flagged "has our sender key"
+   forever while never receiving the SKDM → they could never decrypt any
+   of our future group messages — including OUR OWN other devices, which
+   decrypt our group sends with the same sender key (the "الدكتور مش
+   شايف رسايل الموظفين في الجروب" bug — the doctor's primary phone was a
+   burnt own-device). Fix: `distributedNow` collected at build time, only
+   merged into `state.distributedTo` AFTER the stanza is acked. One-time
+   heal 2026-12-06: cleared all `distributedTo` entries in
+   `data/creds/crm_dev_37a95fd4-*.json` `signalSenderKeys` (107 devices /
+   3 groups) while the engine was down — next send to each group re-fans-
+   out the SKDM once (`skdmNodes≈devices` in the `outgoing group stanza`
+   log line confirms it).
+
+3. **30s job timeouts < 60s engine stall = mid-send aborts.** Contact/
+   location sends in `SendWhatsAppMessageJob` used `request(30)` — now
+   `request(100)` like text/media.
+
+Decrypt-side edge still open: repeated `skmsg iteration N already
+consumed` on incoming group messages (ratchet bookkeeping when the same
+author key-id is re-distributed) — logged, not yet fixed.
 
 ### Incoming message loss — decrypt failures × socket flaps (2026-11-30)
 
