@@ -479,6 +479,9 @@ export default {
         '/subscription': t('page_titles.subscription'),
         '/settings': t('page_titles.settings'),
       };
+      if (route.path === '/meta/seller-bot' || route.path.startsWith('/meta/seller-bot/')) {
+        return t('nav.seller_bot');
+      }
       return titles[route.path] || t('page_titles.default');
     });
 
@@ -535,6 +538,23 @@ export default {
           { path: '/meta/campaigns', label: t('meta.nav.campaigns'), iconName: 'campaign' },
           { path: '/meta/templates', label: t('meta.nav.templates'), iconName: 'docs' },
           { path: '/meta/phone-numbers', label: t('meta.nav.numbers'), iconName: 'device' },
+        ]
+      },
+      {
+        title: t('nav.seller_bot'),
+        tourKey: 'nav-section-seller-bot',
+        colorDot: 'bg-violet-500',
+        badge: 'AI',
+        badgeClass: 'bg-violet-50 text-violet-700 border border-violet-200/60',
+        items: [
+          { path: '/meta/seller-bot/overview', label: t('meta.nav.seller_bot_overview'), iconName: 'chart' },
+          { path: '/meta/seller-bot/conversations', label: t('meta.nav.seller_bot_conversations'), iconName: 'chat' },
+          { path: '/meta/seller-bot/orders', label: t('meta.nav.seller_bot_orders'), iconName: 'docs' },
+          { path: '/meta/seller-bot/confirmations', label: t('meta.nav.seller_bot_confirmations'), iconName: 'send' },
+          { path: '/meta/seller-bot/products', label: t('meta.nav.seller_bot_products'), iconName: 'inbox' },
+          { path: '/meta/seller-bot/knowledge', label: t('meta.nav.seller_bot_knowledge'), iconName: 'book' },
+          { path: '/meta/seller-bot/coach', label: t('meta.nav.seller_bot_coach'), iconName: 'bot' },
+          { path: '/meta/seller-bot/logs', label: t('meta.nav.seller_bot_logs'), iconName: 'logs' },
         ]
       },
       {

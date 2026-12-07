@@ -83,6 +83,7 @@ const primaryNavItems = [
   { path: '/meta/dashboard', key: 'meta.nav.dashboard' },
   { path: '/meta/connect', key: 'meta.nav.connect', onlyWhenDisconnected: true },
   { path: '/meta/chats', key: 'meta.nav.chats' },
+  { path: '/meta/seller-bot', key: 'meta.nav.seller_bot' },
   { path: '/meta/campaigns', key: 'meta.nav.campaigns' },
   { path: '/meta/templates', key: 'meta.nav.templates' },
   { path: '/meta/phone-numbers', key: 'meta.nav.numbers' },

@@ -182,7 +182,12 @@ class ProcessSellerBotMessageJob implements ShouldQueue
                         $txt = match ($m->message_type) {
                             'image' => '[صورة مرسلة]',
                             'video' => '[فيديو مرسل]',
-                            'audio', 'voice', 'ptt' => '[رسالة صوتية]',
+                            'audio', 'voice', 'ptt' => (function () use ($bot, $m) {
+                                $t = $bot->transcribeVoiceMessage($m);
+                                return $t !== null && trim($t) !== ''
+                                    ? '[رسالة صوتية]: ' . $t
+                                    : '[رسالة صوتية]';
+                            })(),
                             'document' => '[ملف مرسل]',
                             'location' => is_array($loc)
                                 ? "[موقع على الخريطة: {$loc['latitude']}, {$loc['longitude']}]"
@@ -238,6 +243,27 @@ class ProcessSellerBotMessageJob implements ShouldQueue
         }
 
         $body = (string) $echo->body;
+
+        // Stealth dot markers ride inside a normal owner message: «..» at
+        // the start = bot stays silent here until a later «...»-ending
+        // message resumes it. Indefinite — the human_pause window is for
+        // word commands only.
+        if (SellerBotService::isDotPauseText($body)) {
+            $mem = is_array($state->memory) ? $state->memory : [];
+            $mem['paused_by'] = 'owner';
+            $state->update([
+                'ai_disabled_until' => now()->addYears(10),
+                'memory' => $mem,
+            ]);
+            return;
+        }
+        if (SellerBotService::isDotResumeText($body)) {
+            $mem = is_array($state->memory) ? $state->memory : [];
+            unset($mem['paused_by']);
+            $state->update(['ai_disabled_until' => null, 'memory' => $mem]);
+            return;
+        }
+
         if (SellerBotService::isBotResumeText($body)) {
             $mem = is_array($state->memory) ? $state->memory : [];
             unset($mem['paused_by']);

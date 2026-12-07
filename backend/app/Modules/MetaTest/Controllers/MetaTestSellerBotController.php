@@ -1,0 +1,364 @@
+<?php
+
+namespace App\Modules\MetaTest\Controllers;
+
+use App\Http\Controllers\Controller;
+use App\Modules\MetaTest\Models\MetaTestMessage;
+use App\Modules\MetaTest\Models\MetaTestOrderConfirmation;
+use App\Modules\MetaTest\Models\SellerBotCoachMessage;
+use App\Modules\MetaTest\Models\SellerBotConversation;
+use App\Modules\MetaTest\Models\SellerBotKnowledge;
+use App\Modules\MetaTest\Models\SellerBotLog;
+use App\Modules\MetaTest\Models\SellerBotOrder;
+use App\Modules\MetaTest\Models\SellerBotProduct;
+use App\Modules\MetaTest\Models\SellerBotSetting;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Artisan;
+
+/**
+ * «البياع» seller bot dashboard API — settings, conversations, orders,
+ * catalog mirror, knowledge base, coach log and event logs, all scoped to
+ * the authenticated user.
+ */
+class MetaTestSellerBotController extends Controller
+{
+    private function settings(int $userId): ?SellerBotSetting
+    {
+        return SellerBotSetting::where('user_id', $userId)->first();
+    }
+
+    /**
+     * Settings row + headline stats for the overview cards.
+     */
+    public function overview(Request $request): JsonResponse
+    {
+        $userId = $request->user()->id;
+        $settings = $this->settings($userId);
+
+        $stats = [
+            'conversations' => SellerBotConversation::where('user_id', $userId)->count(),
+            'paused_conversations' => SellerBotConversation::where('user_id', $userId)
+                ->whereNotNull('ai_disabled_until')->where('ai_disabled_until', '>', now())->count(),
+            'replies_today' => SellerBotLog::where('user_id', $userId)
+                ->where('event', 'ai_reply')->whereDate('created_at', today())->count(),
+            'tokens_today' => (int) SellerBotLog::where('user_id', $userId)
+                ->whereDate('created_at', today())
+                ->selectRaw('COALESCE(SUM(tokens_in),0)+COALESCE(SUM(tokens_out),0) as s')->value('s'),
+            'orders' => SellerBotOrder::where('user_id', $userId)->count(),
+            'orders_confirmed' => SellerBotOrder::where('user_id', $userId)->where('status', 'confirmed')->count(),
+            'products' => $settings ? SellerBotProduct::where('seller_bot_setting_id', $settings->id)->count() : 0,
+            'catalog_synced_at' => $settings
+                ? SellerBotProduct::where('seller_bot_setting_id', $settings->id)->max('synced_at') : null,
+            'knowledge' => SellerBotKnowledge::where('user_id', $userId)->count(),
+            'confirmations_pending' => MetaTestOrderConfirmation::where('user_id', $userId)
+                ->where('status', 'pending')->count(),
+        ];
+
+        return response()->json([
+            'success' => true,
+            'data' => [
+                'settings' => $settings ? $this->serializeSettings($settings) : null,
+                'stats' => $stats,
+            ],
+        ]);
+    }
+
+    /**
+     * Update mutable bot settings (enable, model, pauses, guards, persona…).
+     * Store connection fields are shown but only updated when sent non-empty.
+     */
+    public function updateSettings(Request $request): JsonResponse
+    {
+        $userId = $request->user()->id;
+        $settings = $this->settings($userId);
+        if (!$settings) {
+            return response()->json(['success' => false, 'message' => 'Bot settings row not found.'], 404);
+        }
+
+        $data = $request->validate([
+            'is_enabled' => 'sometimes|boolean',
+            'ai_model' => 'sometimes|nullable|string|max:120',
+            'persona' => 'sometimes|nullable|string|max:2000',
+            'human_pause_minutes' => 'sometimes|integer|min:1|max:1440',
+            'context_limit' => 'sometimes|integer|min:4|max:100',
+            'upsell_enabled' => 'sometimes|boolean',
+            'guard_exempt_phones' => 'sometimes|nullable|array',
+            'guard_exempt_phones.*' => 'string|max:32',
+            'required_fields' => 'sometimes|nullable|array',
+            'required_fields.*' => 'string|max:40',
+            'store_base_url' => 'sometimes|nullable|url|max:255',
+            'store_api_key' => 'sometimes|nullable|string|max:255',
+            'store_products_path' => 'sometimes|nullable|string|max:255',
+            'store_order_path' => 'sometimes|nullable|string|max:255',
+            'store_quote_path' => 'sometimes|nullable|string|max:255',
+        ]);
+
+        $settings->update($data);
+
+        return response()->json([
+            'success' => true,
+            'data' => ['settings' => $this->serializeSettings($settings->fresh())],
+        ]);
+    }
+
+    private function serializeSettings(SellerBotSetting $s): array
+    {
+        return [
+            'id' => $s->id,
+            'phone_number_id' => $s->phone_number_id,
+            'is_enabled' => (bool) $s->is_enabled,
+            'ai_model' => $s->ai_model,
+            'persona' => $s->persona,
+            'human_pause_minutes' => $s->human_pause_minutes,
+            'context_limit' => $s->context_limit,
+            'upsell_enabled' => (bool) $s->upsell_enabled,
+            'guard_exempt_phones' => $s->guard_exempt_phones ?? [],
+            'required_fields' => $s->required_fields ?? [],
+            'store_base_url' => $s->store_base_url,
+            'store_api_key' => $s->store_api_key,
+            'store_products_path' => $s->store_products_path,
+            'store_order_path' => $s->store_order_path,
+            'store_quote_path' => $s->store_quote_path,
+        ];
+    }
+
+    /**
+     * Bot conversations with pause state + order count.
+     */
+    public function conversations(Request $request): JsonResponse
+    {
+        $rows = SellerBotConversation::where('user_id', $request->user()->id)
+            ->withCount('orders')
+            ->orderByDesc('last_message_at')
+            ->paginate(30);
+
+        $rows->getCollection()->transform(fn ($c) => [
+            'id' => $c->id,
+            'contact_name' => $c->contact_name,
+            'contact_phone' => $c->contact_phone,
+            'contact_jid' => $c->contact_jid,
+            'state' => $c->state,
+            'paused' => $c->ai_disabled_until && $c->ai_disabled_until->isFuture(),
+            'paused_by' => $c->memory['paused_by'] ?? null,
+            'ai_disabled_until' => $c->ai_disabled_until,
+            'orders_count' => $c->orders_count,
+            'last_message_at' => $c->last_message_at,
+            'created_at' => $c->created_at,
+        ]);
+
+        return response()->json(['success' => true, 'data' => $rows]);
+    }
+
+    public function pauseConversation(Request $request, int $id): JsonResponse
+    {
+        $conv = SellerBotConversation::where('user_id', $request->user()->id)->findOrFail($id);
+        $memory = $conv->memory ?? [];
+        $memory['paused_by'] = 'dashboard';
+        $conv->update([
+            'ai_disabled_until' => now()->addYear(),
+            'memory' => $memory,
+        ]);
+
+        return response()->json(['success' => true]);
+    }
+
+    public function resumeConversation(Request $request, int $id): JsonResponse
+    {
+        $conv = SellerBotConversation::where('user_id', $request->user()->id)->findOrFail($id);
+        $memory = $conv->memory ?? [];
+        unset($memory['paused_by']);
+        $conv->update([
+            'ai_disabled_until' => null,
+            'memory' => $memory,
+        ]);
+
+        return response()->json(['success' => true]);
+    }
+
+    /**
+     * Recent incoming/outgoing message rows for one bot conversation's
+     * contact (from the shared meta_test_messages inbox).
+     */
+    public function conversationMessages(Request $request, int $id): JsonResponse
+    {
+        $conv = SellerBotConversation::where('user_id', $request->user()->id)->findOrFail($id);
+        $digits = preg_replace('/\D/', '', (string) ($conv->contact_phone ?? $conv->contact_jid));
+
+        $messages = MetaTestMessage::where('user_id', $request->user()->id)
+            ->where(function ($q) use ($digits) {
+                $q->where('from_phone', 'like', "%{$digits}")
+                    ->orWhere('to_phone', 'like', "%{$digits}");
+            })
+            ->orderByDesc('id')
+            ->limit(80)
+            ->get()
+            ->reverse()
+            ->values()
+            ->map(fn ($m) => [
+                'id' => $m->id,
+                'direction' => $m->direction,
+                'type' => $m->message_type,
+                'body' => $m->body,
+                'status' => $m->status,
+                'created_at' => $m->created_at,
+            ]);
+
+        return response()->json(['success' => true, 'data' => $messages]);
+    }
+
+    /**
+     * Orders the bot drafted/confirmed/cancelled.
+     */
+    public function orders(Request $request): JsonResponse
+    {
+        $rows = SellerBotOrder::where('user_id', $request->user()->id)
+            ->orderByDesc('id')
+            ->paginate(30);
+
+        $rows->getCollection()->transform(fn ($o) => [
+            'id' => $o->id,
+            'customer_name' => $o->customer_name,
+            'customer_phone' => $o->customer_phone,
+            'items' => $o->items,
+            'total' => $o->total,
+            'currency' => $o->currency,
+            'status' => $o->status,
+            'store_order_id' => $o->store_order_id,
+            'cancel_reason' => $o->cancel_reason,
+            'confirmed_at' => $o->confirmed_at,
+            'created_at' => $o->created_at,
+        ]);
+
+        return response()->json(['success' => true, 'data' => $rows]);
+    }
+
+    /**
+     * Local catalog mirror.
+     */
+    public function products(Request $request): JsonResponse
+    {
+        $settings = $this->settings($request->user()->id);
+        $rows = $settings
+            ? SellerBotProduct::where('seller_bot_setting_id', $settings->id)
+                ->orderBy('name')->paginate(50)
+            : [];
+
+        return response()->json(['success' => true, 'data' => $rows]);
+    }
+
+    /**
+     * Run the catalog sync artisan command for this user's settings row.
+     */
+    public function syncProducts(Request $request): JsonResponse
+    {
+        $settings = $this->settings($request->user()->id);
+        if (!$settings) {
+            return response()->json(['success' => false, 'message' => 'No settings row.'], 404);
+        }
+
+        Artisan::call('seller-bot:sync-catalog', ['--settings' => $settings->id]);
+        $out = trim(Artisan::output());
+
+        return response()->json(['success' => true, 'output' => mb_substr($out, 0, 2000)]);
+    }
+
+    /**
+     * Knowledge base CRUD (what the bot learned / was taught).
+     */
+    public function knowledge(Request $request): JsonResponse
+    {
+        $rows = SellerBotKnowledge::where('user_id', $request->user()->id)
+            ->orderByDesc('id')->paginate(50);
+
+        return response()->json(['success' => true, 'data' => $rows]);
+    }
+
+    public function storeKnowledge(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'title' => 'required|string|max:255',
+            'content' => 'required|string|max:5000',
+            'kind' => 'sometimes|string|in:fact,faq,policy,tactic,product',
+        ]);
+
+        $row = SellerBotKnowledge::create($data + [
+            'user_id' => $request->user()->id,
+            'is_enabled' => true,
+            'source' => 'dashboard',
+        ]);
+
+        return response()->json(['success' => true, 'data' => $row], 201);
+    }
+
+    public function updateKnowledge(Request $request, int $id): JsonResponse
+    {
+        $row = SellerBotKnowledge::where('user_id', $request->user()->id)->findOrFail($id);
+        $row->update($request->validate([
+            'title' => 'sometimes|string|max:255',
+            'content' => 'sometimes|string|max:5000',
+            'kind' => 'sometimes|string|in:fact,faq,policy,tactic,product',
+            'is_enabled' => 'sometimes|boolean',
+        ]));
+
+        return response()->json(['success' => true, 'data' => $row]);
+    }
+
+    public function destroyKnowledge(Request $request, int $id): JsonResponse
+    {
+        SellerBotKnowledge::where('user_id', $request->user()->id)->findOrFail($id)->delete();
+
+        return response()->json(['success' => true]);
+    }
+
+    /**
+     * Bot event log (ai_reply, quote, buttons_sent, error…) with filters.
+     */
+    public function logs(Request $request): JsonResponse
+    {
+        $q = SellerBotLog::where('user_id', $request->user()->id)->orderByDesc('id');
+        if ($request->filled('event')) {
+            $q->where('event', $request->input('event'));
+        }
+        if ($request->filled('conversation_id')) {
+            $q->where('conversation_id', $request->input('conversation_id'));
+        }
+
+        return response()->json(['success' => true, 'data' => $q->paginate(50)]);
+    }
+
+    /**
+     * Coach chat history (messages the owner taught the bot on CRM side).
+     */
+    public function coach(Request $request): JsonResponse
+    {
+        $rows = SellerBotCoachMessage::where('user_id', $request->user()->id)
+            ->orderByDesc('id')->paginate(50);
+
+        return response()->json(['success' => true, 'data' => $rows]);
+    }
+
+    /**
+     * API order-confirmation cards (suqlive tap tracking).
+     */
+    public function orderConfirmations(Request $request): JsonResponse
+    {
+        $rows = MetaTestOrderConfirmation::where('user_id', $request->user()->id)
+            ->orderByDesc('id')->paginate(30);
+
+        $rows->getCollection()->transform(fn ($c) => [
+            'id' => $c->id,
+            'order_ref' => $c->order_ref,
+            'customer_phone' => $c->customer_phone,
+            'summary' => $c->summary,
+            'status' => $c->status,
+            'reply_text' => $c->reply_text,
+            'responded_at' => $c->responded_at,
+            'callback_url' => $c->callback_url,
+            'callback_status' => $c->callback_status,
+            'created_at' => $c->created_at,
+        ]);
+
+        return response()->json(['success' => true, 'data' => $rows]);
+    }
+}

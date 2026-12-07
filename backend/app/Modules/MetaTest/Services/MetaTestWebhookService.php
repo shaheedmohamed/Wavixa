@@ -201,9 +201,16 @@ class MetaTestWebhookService
                 }
             }
 
-            if (!empty($value['messages'])) {
+            // smb_message_echoes events carry the same message objects under
+            // `message_echoes` (owner sends from the WhatsApp Business app,
+            // `from` = own number) — process them through the same path.
+            $incomingMessages = array_merge(
+                $value['messages'] ?? [],
+                $value['message_echoes'] ?? []
+            );
+            if (!empty($incomingMessages)) {
                 $profileName = $value['contacts'][0]['profile']['name'] ?? null;
-                foreach ($value['messages'] as $message) {
+                foreach ($incomingMessages as $message) {
                     $message['phone_number_id'] = $phoneNumberId;
                     $message['metadata'] = $metadata;
                     if ($profileName) {
@@ -211,6 +218,9 @@ class MetaTestWebhookService
                     }
                     $stored = $this->messaging->storeIncomingMessage($userId ?? 0, $message, $wabaId ?? '');
                     if ($stored) {
+                        if ($this->handleOrderConfirmationTap($stored)) {
+                            continue;
+                        }
                         $this->dispatchSellerBot($stored);
                     }
                 }
@@ -257,6 +267,43 @@ class MetaTestWebhookService
                 'error' => $e->getMessage(),
             ]);
         }
+    }
+
+    /**
+     * API order-confirmation taps («apiord_ok_*»/«apiord_no_*» button ids).
+     * Records the customer's answer on the confirmation row and queues the
+     * store callback. Returns true when the message was consumed — these
+     * taps are transactional, never seller-bot traffic.
+     */
+    protected function handleOrderConfirmationTap(MetaTestMessage $message): bool
+    {
+        $p = is_array($message->raw_payload) ? $message->raw_payload : [];
+        $reply = $p['interactive']['button_reply'] ?? $p['interactive']['list_reply'] ?? null;
+        $id = is_array($reply) ? (string) ($reply['id'] ?? '') : '';
+        if (!str_starts_with($id, 'apiord_')) {
+            return false;
+        }
+
+        $action = str_starts_with($id, 'apiord_ok_')
+            ? \App\Modules\MetaTest\Models\MetaTestOrderConfirmation::STATUS_CONFIRMED
+            : (str_starts_with($id, 'apiord_no_')
+                ? \App\Modules\MetaTest\Models\MetaTestOrderConfirmation::STATUS_CANCELLED
+                : null);
+        $token = substr($id, (int) strrpos($id, '_') + 1);
+
+        $confirmation = \App\Modules\MetaTest\Models\MetaTestOrderConfirmation::where('token', $token)->first();
+        if ($confirmation) {
+            $confirmation->update([
+                'status' => $action ?? $confirmation->status,
+                'reply_text' => (string) ($reply['title'] ?? ''),
+                'responded_at' => now(),
+            ]);
+            if ($action !== null && $confirmation->callback_url) {
+                \App\Jobs\SendMetaTestOrderConfirmationCallbackJob::dispatch($confirmation->id);
+            }
+        }
+
+        return true;
     }
 
     /**

@@ -632,6 +632,7 @@ export class Session {
       caption?: string;
       fileName?: string;
       seconds?: number;
+      waveform?: Buffer;
       contextInfo?: Record<string, unknown>;
     },
   ): Promise<{ id: string }> {
@@ -876,6 +877,11 @@ export class Session {
     if (this.waClient) {
       await this.waClient.end(new Error(reason));
       this.waClient = null;
+    }
+    if (this.creds) {
+      try {
+        this.credsStore.saveSync(this.sessionId, this.creds);
+      } catch { /* best effort on shutdown */ }
     }
 
     this.currentQr = null;

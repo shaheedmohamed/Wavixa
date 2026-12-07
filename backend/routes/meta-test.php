@@ -9,6 +9,7 @@ use App\Modules\MetaTest\Controllers\MetaTestLogController;
 use App\Modules\MetaTest\Controllers\MetaTestMessageController;
 use App\Modules\MetaTest\Controllers\MetaTestPhoneNumberController;
 use App\Modules\MetaTest\Controllers\MetaTestReportController;
+use App\Modules\MetaTest\Controllers\MetaTestSellerBotController;
 use App\Modules\MetaTest\Controllers\MetaTestSetupController;
 use App\Modules\MetaTest\Controllers\MetaTestStatusController;
 use App\Modules\MetaTest\Controllers\MetaTestTemplateController;
@@ -108,4 +109,24 @@ Route::middleware(['meta-test', 'auth:sanctum'])
 
         // Logs
         Route::get('/logs', [MetaTestLogController::class, 'index']);
+
+        // «البياع» seller bot dashboard
+        Route::prefix('seller-bot')->group(function () {
+            Route::get('/overview', [MetaTestSellerBotController::class, 'overview']);
+            Route::put('/settings', [MetaTestSellerBotController::class, 'updateSettings']);
+            Route::get('/conversations', [MetaTestSellerBotController::class, 'conversations']);
+            Route::get('/conversations/{id}/messages', [MetaTestSellerBotController::class, 'conversationMessages']);
+            Route::post('/conversations/{id}/pause', [MetaTestSellerBotController::class, 'pauseConversation']);
+            Route::post('/conversations/{id}/resume', [MetaTestSellerBotController::class, 'resumeConversation']);
+            Route::get('/orders', [MetaTestSellerBotController::class, 'orders']);
+            Route::get('/products', [MetaTestSellerBotController::class, 'products']);
+            Route::post('/products/sync', [MetaTestSellerBotController::class, 'syncProducts']);
+            Route::get('/knowledge', [MetaTestSellerBotController::class, 'knowledge']);
+            Route::post('/knowledge', [MetaTestSellerBotController::class, 'storeKnowledge']);
+            Route::put('/knowledge/{id}', [MetaTestSellerBotController::class, 'updateKnowledge']);
+            Route::delete('/knowledge/{id}', [MetaTestSellerBotController::class, 'destroyKnowledge']);
+            Route::get('/coach', [MetaTestSellerBotController::class, 'coach']);
+            Route::get('/logs', [MetaTestSellerBotController::class, 'logs']);
+            Route::get('/order-confirmations', [MetaTestSellerBotController::class, 'orderConfirmations']);
+        });
     });

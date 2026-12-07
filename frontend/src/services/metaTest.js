@@ -194,6 +194,71 @@ class MetaTestService {
   logs() {
     return api.get(`${BASE}/logs`);
   }
+
+  // «البياع» seller bot
+  sellerBotOverview() {
+    return api.get(`${BASE}/seller-bot/overview`);
+  }
+
+  sellerBotUpdateSettings(data) {
+    return api.put(`${BASE}/seller-bot/settings`, data);
+  }
+
+  sellerBotConversations(params = {}) {
+    return api.get(`${BASE}/seller-bot/conversations`, { params });
+  }
+
+  sellerBotConversationMessages(id) {
+    return api.get(`${BASE}/seller-bot/conversations/${id}/messages`);
+  }
+
+  sellerBotPauseConversation(id) {
+    return api.post(`${BASE}/seller-bot/conversations/${id}/pause`);
+  }
+
+  sellerBotResumeConversation(id) {
+    return api.post(`${BASE}/seller-bot/conversations/${id}/resume`);
+  }
+
+  sellerBotOrders(params = {}) {
+    return api.get(`${BASE}/seller-bot/orders`, { params });
+  }
+
+  sellerBotProducts(params = {}) {
+    return api.get(`${BASE}/seller-bot/products`, { params });
+  }
+
+  sellerBotSyncProducts() {
+    return api.post(`${BASE}/seller-bot/products/sync`);
+  }
+
+  sellerBotKnowledge(params = {}) {
+    return api.get(`${BASE}/seller-bot/knowledge`, { params });
+  }
+
+  sellerBotStoreKnowledge(data) {
+    return api.post(`${BASE}/seller-bot/knowledge`, data);
+  }
+
+  sellerBotUpdateKnowledge(id, data) {
+    return api.put(`${BASE}/seller-bot/knowledge/${id}`, data);
+  }
+
+  sellerBotDeleteKnowledge(id) {
+    return api.delete(`${BASE}/seller-bot/knowledge/${id}`);
+  }
+
+  sellerBotCoach(params = {}) {
+    return api.get(`${BASE}/seller-bot/coach`, { params });
+  }
+
+  sellerBotLogs(params = {}) {
+    return api.get(`${BASE}/seller-bot/logs`, { params });
+  }
+
+  sellerBotOrderConfirmations(params = {}) {
+    return api.get(`${BASE}/seller-bot/order-confirmations`, { params });
+  }
 }
 
 export default new MetaTestService();

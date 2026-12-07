@@ -165,6 +165,8 @@ export const BufferJSON = {
  */
 export class FileCredsStore {
   private readonly dir: string;
+  private readonly writeChains = new Map<string, Promise<void>>();
+  private readonly pendingSnapshots = new Map<string, string>();
 
   constructor(baseDir?: string) {
     this.dir =
@@ -188,6 +190,28 @@ export class FileCredsStore {
   }
 
   public save(sessionId: string, creds: WaCreds): void {
+    const json = JSON.stringify(creds, BufferJSON.replacer);
+    const queued = this.pendingSnapshots.has(sessionId);
+    this.pendingSnapshots.set(sessionId, json);
+    if (queued) return;
+
+    const prev = this.writeChains.get(sessionId) || Promise.resolve();
+    const next = prev
+      .catch(() => undefined)
+      .then(async () => {
+        const latest = this.pendingSnapshots.get(sessionId);
+        this.pendingSnapshots.delete(sessionId);
+        if (!latest) return;
+        const file = this.fileFor(sessionId);
+        const tmp = `${file}.tmp`;
+        await fs.promises.writeFile(tmp, latest, { mode: 0o600 });
+        await fs.promises.rename(tmp, file);
+      });
+    this.writeChains.set(sessionId, next);
+  }
+
+  public saveSync(sessionId: string, creds: WaCreds): void {
+    this.pendingSnapshots.delete(sessionId);
     const file = this.fileFor(sessionId);
     const tmp = `${file}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(creds, BufferJSON.replacer), { mode: 0o600 });

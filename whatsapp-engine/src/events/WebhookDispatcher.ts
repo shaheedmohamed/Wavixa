@@ -17,8 +17,9 @@ export class WebhookDispatcher {
 
   // A reconnect dumps hundreds of receipt/status stanzas at once. Unbounded
   // concurrent POSTs saturate PHP-FPM so every request — including
-  // interactive CRM sends — times out. Cap in-flight calls and queue the rest.
-  private static readonly MAX_INFLIGHT = 6;
+  // interactive CRM sends — times out. Cap in-flight calls and queue the rest,
+  // prioritizing live messages/media ahead of bulk history chunks.
+  private static readonly MAX_INFLIGHT = 12;
   private inFlight = 0;
   private readonly waitQueue: Array<() => void> = [];
 
@@ -34,12 +35,15 @@ export class WebhookDispatcher {
     this.setupListeners();
   }
 
-  private acquireSlot(): Promise<void> {
+  private acquireSlot(highPriority = false): Promise<void> {
     if (this.inFlight < WebhookDispatcher.MAX_INFLIGHT) {
       this.inFlight++;
       return Promise.resolve();
     }
-    return new Promise((resolve) => this.waitQueue.push(resolve));
+    return new Promise((resolve) => {
+      if (highPriority) this.waitQueue.unshift(resolve);
+      else this.waitQueue.push(resolve);
+    });
   }
 
   private releaseSlot(): void {
@@ -374,9 +378,13 @@ export class WebhookDispatcher {
     // A dropped webhook is permanent data loss for some events (message.media
     // carries the only copy of the downloaded file's URL). Retry transient
     // failures — timeouts and 5xx — but not 4xx, which is a dead route.
+    const highPriority =
+      endpoint === 'whatsapp/message-received' ||
+      endpoint === 'whatsapp/message-sent' ||
+      endpoint === 'whatsapp/message-media';
     let lastErr: unknown = null;
     for (let attempt = 1; attempt <= 3; attempt++) {
-      await this.acquireSlot();
+      await this.acquireSlot(highPriority);
       try {
         await axios.post(url, bodyStr, {
           headers: {

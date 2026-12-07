@@ -1,4 +1,6 @@
 import express, { Request, Response } from 'express';
+import fs from 'fs';
+import path from 'path';
 import axios from 'axios';
 import { requireInternalAuth } from './middleware/auth.js';
 import { Session } from '../session/Session.js';
@@ -1018,12 +1020,29 @@ export function createRoutes(deps: RouteDependencies): express.Router {
         );
         messageLabel = textContent;
       } else {
-        const media = await resolveMediaBuffer(content);
+        let media: { buffer: Buffer; mimetype?: string };
+        const localFilePath =
+          typeof req.body.localFilePath === 'string' ? req.body.localFilePath : null;
+        const resolvedLocal = localFilePath ? path.resolve(localFilePath) : null;
+        if (
+          resolvedLocal &&
+          (resolvedLocal.startsWith('/var/www/WavixaCRM/backend/public/storage/crm_media/') ||
+            resolvedLocal.startsWith('/var/www/Wavixa/backend/public/storage/crm_media/')) &&
+          fs.existsSync(resolvedLocal)
+        ) {
+          media = { buffer: await fs.promises.readFile(resolvedLocal), mimetype: mimeType };
+        } else {
+          media = await resolveMediaBuffer(content);
+        }
         const finalMime = mimeType || media.mimetype;
+        const waveformBuf =
+          typeof req.body.waveform === 'string' && req.body.waveform.length > 0
+            ? Buffer.from(req.body.waveform, 'base64')
+            : undefined;
         // Keep a local copy so the CRM bubble stays playable — the
         // message-sent webhook is the only row writer for engine-side
         // sends and it has no other way to reach these bytes.
-        outboundMediaUrl = MediaManager.saveLocalCopy(media.buffer, msgType, finalMime);
+        outboundMediaUrl = localFilePath ? null : MediaManager.saveLocalCopy(media.buffer, msgType, finalMime);
         result = await session.sendMediaMessage(to, {
           type: msgType as 'image' | 'video' | 'document' | 'audio' | 'voice',
           buffer: media.buffer,
@@ -1031,6 +1050,7 @@ export function createRoutes(deps: RouteDependencies): express.Router {
           caption,
           fileName,
           seconds: typeof seconds === 'number' ? seconds : undefined,
+          waveform: waveformBuf,
           contextInfo: hasCtx ? contextInfo : undefined,
         });
         messageLabel = caption || `[${msgType}]`;

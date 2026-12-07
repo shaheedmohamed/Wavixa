@@ -327,7 +327,8 @@ class WhatsAppWebhookController extends Controller
                     $message = WhatsAppMessage::where('session_id', $sessionId)
                         ->where('direction', 'outgoing')
                         ->where(function ($q) {
-                            $q->whereNull('message_id')->orWhere('message_id', '');
+                            $q->whereNull('message_id')->orWhere('message_id', '')
+                              ->orWhere('message_id', 'like', 'pend_media_%');
                         })
                         ->where(function ($q) use ($data) {
                             $q->where('message', $data['message'] ?? '')
@@ -346,7 +347,7 @@ class WhatsAppWebhookController extends Controller
                         'status' => WhatsAppMessage::STATUS_SENT,
                         'sent_at' => now(),
                     ];
-                    if (empty($message->message_id)) {
+                    if (empty($message->message_id) || str_starts_with((string) $message->message_id, 'pend_media_')) {
                         $updateData['message_id'] = $data['messageId'];
                     }
                     if (empty($message->from) && $from) {

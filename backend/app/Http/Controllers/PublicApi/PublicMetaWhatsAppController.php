@@ -7,6 +7,7 @@ use App\Jobs\ProcessMetaTestCampaignJob;
 use App\Modules\MetaTest\Models\MetaTestCampaign;
 use App\Modules\MetaTest\Models\MetaTestCampaignRecipient;
 use App\Modules\MetaTest\Models\MetaTestMessage;
+use App\Modules\MetaTest\Models\MetaTestOrderConfirmation;
 use App\Modules\MetaTest\Models\MetaTestPhoneNumber;
 use App\Modules\MetaTest\Models\MetaTestTemplate;
 use App\Modules\MetaTest\Services\MetaTestMessagingService;
@@ -16,6 +17,7 @@ use App\Services\UserReputationService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 
 /**
  * Public (X-API-Key) endpoints for the official WhatsApp Business Cloud API
@@ -371,6 +373,142 @@ class PublicMetaWhatsAppController extends Controller
                 'delivered_at' => $message->delivered_at,
                 'read_at' => $message->read_at,
                 'failed_at' => $message->failed_at,
+            ],
+        ]);
+    }
+
+    /**
+     * Send the order-confirmation card — interactive «✅ تأكيد / ❌ إلغاء»
+     * buttons like the seller bot's card. The customer's tap is captured by
+     * the webhook, recorded on the confirmation row, and pushed to
+     * `callback_url` (HMAC-signed with the returned callback_secret).
+     * Requires an open 24h window (the customer must have messaged recently).
+     */
+    public function sendOrderConfirmation(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'to' => 'required|string',
+            'order_ref' => 'required|string|max:64',
+            'items' => 'required|array|min:1|max:20',
+            'items.*.name' => 'required|string|max:200',
+            'items.*.qty' => 'sometimes|numeric|min:1|max:999',
+            'items.*.price' => 'required|numeric|min:0',
+            'total' => 'required|numeric|min:0',
+            'customer_name' => 'nullable|string|max:120',
+            'address' => 'nullable|string|max:300',
+            'store_name' => 'nullable|string|max:50',
+            'callback_url' => 'nullable|url|max:500',
+            'phone_number_id' => 'sometimes',
+        ]);
+
+        return $this->guard($request, function ($user) use ($data, $request) {
+            $phone = $this->resolvePhoneNumber($user->id, $request->input('phone_number_id'), $request);
+            if (!$phone) {
+                return $this->noNumberResponse();
+            }
+
+            $fmt = fn ($n) => rtrim(rtrim(number_format((float) $n, 2, '.', ''), '0'), '.');
+            $lines = ["🧾 ملخص الطلب رقم #{$data['order_ref']}:"];
+            foreach ($data['items'] as $it) {
+                $qty = max(1, (int) ($it['qty'] ?? 1));
+                $lines[] = "• {$it['name']} × {$qty} — {$fmt($it['price'])} جنيه";
+            }
+            $lines[] = 'الإجمالي شامل الشحن والتحصيل: ' . $fmt($data['total']) . ' جنيه';
+            if (!empty($data['customer_name'])) {
+                $lines[] = 'الاسم: ' . $data['customer_name'];
+            }
+            if (!empty($data['address'])) {
+                $lines[] = 'العنوان: ' . $data['address'];
+            }
+            $lines[] = '«لو الأزرار مش ظاهرة عندك اكتب: 1 للتأكيد — 2 للإلغاء»';
+
+            $confirmation = MetaTestOrderConfirmation::create([
+                'user_id' => $user->id,
+                'api_key_id' => $request->attributes->get('api_key')?->id,
+                'phone_number_id' => $phone->id,
+                'token' => Str::random(20),
+                'order_ref' => (string) $data['order_ref'],
+                'customer_phone' => PhoneNormalizer::normalize($data['to']),
+                'summary' => [
+                    'items' => $data['items'],
+                    'total' => $data['total'],
+                    'customer_name' => $data['customer_name'] ?? null,
+                    'address' => $data['address'] ?? null,
+                ],
+                'status' => MetaTestOrderConfirmation::STATUS_PENDING,
+                'callback_url' => $data['callback_url'] ?? null,
+                'callback_secret' => Str::random(40),
+            ]);
+
+            $messaging = (new MetaTestMessagingService($user->id))
+                ->setApiKeyId($request->attributes->get('api_key')?->id);
+
+            try {
+                $message = $messaging->sendInteractiveButtons($phone, $data['to'], [
+                    'title' => '🧾 تأكيد الطلب',
+                    'body' => implode("\n", $lines),
+                    'footer' => trim((string) ($data['store_name'] ?? '')) !== ''
+                        ? $data['store_name'] . ' — تأكيد الطلب'
+                        : 'تأكيد الطلب',
+                    'buttons' => [
+                        ['id' => 'apiord_ok_' . $confirmation->token, 'text' => '✅ تأكيد الطلب'],
+                        ['id' => 'apiord_no_' . $confirmation->token, 'text' => '❌ إلغاء الطلب'],
+                    ],
+                ]);
+            } catch (\Throwable $e) {
+                $confirmation->update(['status' => MetaTestOrderConfirmation::STATUS_FAILED]);
+                throw $e;
+            }
+
+            $confirmation->update([
+                'message_id' => $message->id,
+                'meta_message_id' => $message->meta_message_id,
+            ]);
+            $this->subscriptionService->consumeMessage($user);
+
+            return response()->json([
+                'success' => true,
+                'message' => 'Order confirmation card sent.',
+                'data' => [
+                    'confirmation_id' => $confirmation->id,
+                    'order_ref' => $confirmation->order_ref,
+                    'status' => $confirmation->status,
+                    'message_id' => $message->id,
+                    'meta_message_id' => $message->meta_message_id,
+                    'to' => $message->to_phone,
+                    // Store this — it verifies X-Wavixa-Signature on the callback.
+                    'callback_secret' => $confirmation->callback_secret,
+                ],
+            ]);
+        });
+    }
+
+    /**
+     * Poll an order-confirmation's current state by its order_ref.
+     * status: pending (customer hasn't tapped) | confirmed | cancelled | failed.
+     */
+    public function orderConfirmationStatus(Request $request, string $ref): JsonResponse
+    {
+        $confirmation = MetaTestOrderConfirmation::where('user_id', $this->getUser($request)->id)
+            ->where('order_ref', $ref)
+            ->latest('id')
+            ->first();
+
+        if (!$confirmation) {
+            return response()->json(['success' => false, 'message' => 'Confirmation not found.'], 404);
+        }
+
+        return response()->json([
+            'success' => true,
+            'data' => [
+                'confirmation_id' => $confirmation->id,
+                'order_ref' => $confirmation->order_ref,
+                'customer_phone' => $confirmation->customer_phone,
+                'status' => $confirmation->status,
+                'reply_text' => $confirmation->reply_text,
+                'responded_at' => $confirmation->responded_at,
+                'callback_status' => $confirmation->callback_status,
+                'callback_sent_at' => $confirmation->callback_sent_at,
             ],
         ]);
     }

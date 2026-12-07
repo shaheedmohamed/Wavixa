@@ -80,6 +80,7 @@ import AdminTelegramCampaigns from '@/pages/admin/AdminTelegramCampaigns.vue';
 // Meta Official Test pages
 import MetaTest from '@/pages/meta-test/MetaTest.vue';
 import MetaTestDashboard from '@/pages/meta-test/MetaTestDashboard.vue';
+import MetaTestSellerBot from '@/pages/meta-test/MetaTestSellerBot.vue';
 import MetaTestSetup from '@/pages/meta-test/MetaTestSetup.vue';
 import MetaTestConnect from '@/pages/meta-test/MetaTestConnect.vue';
 import MetaTestAccounts from '@/pages/meta-test/MetaTestAccounts.vue';
@@ -528,6 +529,8 @@ const routes = [
     redirect: '/meta/dashboard',
     children: [
       { path: 'dashboard', name: 'MetaDashboard', component: MetaTestDashboard },
+      { path: 'seller-bot', redirect: '/meta/seller-bot/overview' },
+      { path: 'seller-bot/:tab', name: 'MetaSellerBot', component: MetaTestSellerBot },
       { path: 'setup', name: 'MetaSetup', component: MetaTestSetup },
       { path: 'connect', name: 'MetaConnect', component: MetaTestConnect },
       { path: 'accounts', name: 'MetaAccounts', component: MetaTestAccounts },

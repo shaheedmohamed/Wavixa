@@ -63,4 +63,9 @@ class SellerBotConversation extends Model
     {
         return $this->belongsTo(SellerBotOrder::class, 'active_order_id');
     }
+
+    public function orders(): \Illuminate\Database\Eloquent\Relations\HasMany
+    {
+        return $this->hasMany(SellerBotOrder::class, 'conversation_id');
+    }
 }

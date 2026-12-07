@@ -160,6 +160,18 @@ The Trendat sales bot lives in `app/Modules/MetaTest/` — same logic as
 - **Coexistence echo**: messages the owner sends from the WhatsApp Business
   app arrive with `from` == own number — the job routes them to
   `handleOwnerEcho` (stop/resume scan on the `to` peer, never a reply).
+  Requires the app's `smb_message_echoes` webhook field (subscribed
+  2026-12-07 via `POST /{app}/subscriptions` alongside `messages`,
+  `account_update`, `message_template_status_update`). Echoes arrive under
+  `value.message_echoes` — NOT `value.messages` (`processEvent` merges both
+  keys into `storeIncomingMessage`; without the merge every echo is
+  silently dropped, burned once on 2026-12-07).
+- **Owner dot markers** (2026-12-07): inside a normal message typed from the
+  WhatsApp Business app, `..` at the START silences the bot in that chat
+  indefinitely (`paused_by=owner`, customer resume-words can't override) and
+  `...` at the END resumes it. Evaluated in `handleOwnerEcho` BEFORE word
+  commands — start-marker wins, so bare «…» counts as pause. API/UI sends
+  don't echo — dots only work from the phone app.
 - **24h free-window guard**: `SellerBotService::within24hWindow` checks the
   peer's last incoming row (<23h) before every send — outside it sends are
   suppressed (`window_closed` log). Bot NEVER sends paid templates.
@@ -173,6 +185,38 @@ The Trendat sales bot lives in `app/Modules/MetaTest/` — same logic as
   OPENROUTER_API_KEY here was stale ("User not found") — now shares the CRM key.
   `temperature` = 0.5 on both lanes (was CRM's 0.25 — same question produced
   verbatim repeats); system prompt rule 8 bans repeating prior phrasing.
+  2026-12-07: shared key hit zero credits — `nvidia/nemotron-3.5-lightning:free`
+  appended as last-resort candidate in `callAI`; `GEMINI_API_KEY` is EMPTY on
+  both Wavixa+CRM — filling it is the permanent free fix (Google AI Studio).
+  2026-12-07 PM — credits were still zero → EVERY turn errored → total silence
+  (34 `error` log rows/day). Fixes shipped:
+  - `callAI` now chains SEVEN `:free` candidates (nemotron-3-ultra-550b,
+    gemma-4-31b/26b, particle-1, nemotron-3.5-super-vl + 3.5-lightning,
+    nemotron-3-nano) — the classic `:free` slugs (llama-3.3-70b, deepseek,
+    qwen3, gpt-oss, mistral, kimi, glm) all answer "unavailable for free" on
+    a <$10-lifetime key. `:free` calls get `max_tokens ≥ 4000` — reasoning
+    models burn ~1k tokens thinking and a 1000 cap came back EMPTY (the old
+    lightning-only fallback's "OpenRouter returned an empty reply").
+  - Key is `is_free_tier:false` with **50 free-model requests/day** — a real
+    busy day (~40 turns) roughly fits but there is NO headroom; adding
+    credits (≥$10 → 1000 free/day) or a GEMINI_API_KEY is still the real fix.
+  - Anti-loop caps raised 25→200 replies/chat-hour and 200→2000/account-hour
+    (owner request — Cloud API has no unofficial-ban risk; caps are now a
+    runaway-loop backstop, not a throttle).
+  - `sendAiDownFallback`: when ALL AI lanes fail the customer now gets one
+    holding reply per conversation-hour («لحظة واحدة يا فندم…») via the
+    normal sendText guards — silence is no longer the failure mode.
+- **Product images**: `MetaTestMessagingService::sendImageLink` (Cloud API
+  `{link}` send, no upload); `runSellerTurn` sends each newly-focused
+  product's shot once per thread (`memory.sent_image_ids`), up to 3 on an
+  explicit «صورة/شكل» ask.
+- **Voice notes**: job + `handleIncoming` call `transcribeVoiceMessage` —
+  downloads via `getMediaInfo`, transcribes with Gemini `inline_data` (needs
+  `GEMINI_API_KEY`) then OpenRouter `input_audio` (needs credits); transcript
+  cached on `raw_payload.transcript`. Silent fallback stays «[رسالة صوتية]».
+- **Shipping presentation** (2026-12-07): quote context now emits ONE
+  consolidated «شحن وتوصيل شامل» number + a combined multi-product line —
+  itemized shipping read to customers as duplicated («ليه الشحن مكرر»).
 - **Catalog**: `seller-bot:sync-catalog` scheduled every 15 min in
   `routes/console.php`; live settings row id=1 (user 164, phone id 65,
   +20 10 98503107 سوق لايف), knowledge + 31 products migrated from CRM.
@@ -516,6 +560,23 @@ retry receipts flooding in with "unknown/expired message":
 4. `sendWAMessage` now attaches `device-identity` on every enc stanza
    (not only pkmsg) — recipient apps re-verify our ADV identity faster.
 
+### Dead session → zombie job flood (2026-12-06)
+
+When a `whatsapp_sessions` row sits `disconnected`, its queued
+`SendWhatsAppMessageJob`s never die: each run throws "session not
+connected", releases with `backoff:10`, retries until `retryUntil` — we
+had **47 session-26 jobs at attempts=115-129** churning the queue while
+the store number (`201116422782`) was unlinked. Messages stay
+`status='processing'` forever instead of `failed`. Cleaned once: marked
+the rows failed + deleted the jobs. Watch for this pattern whenever a
+session drops — and consider a session-status pre-check in the job that
+fails the row fast instead of throwing.
+Re-pairing: `POST /internal/sessions/:id/connect {phoneNumber}` mints a
+pairing code (mode 'phone'); `POST .../pairing-code` re-mints if the
+first expired. Snapshot `seller_bot_*` tables BEFORE the session
+reconnects — the new session id deletes the old row and FK-cascades the
+settings (backup at `/root/seller_bot_backup_pre_repair.sql`).
+
 ### Incoming message loss — decrypt failures × socket flaps (2026-11-30)
 
 "Messages exist in WhatsApp but never appear in the CRM" traces to three
@@ -784,3 +845,25 @@ arrived.
 - Global `<presence type="available">` on socket open was already sent
   (post-login housekeeping) — peers push chatstate only when we are
   "available" AND subscribed.
+
+## API order-confirmation cards (2026-12-07)
+
+External stores (suqlive) send the bot-style «تأكيد الطلب» interactive card
+through the public API:
+
+- `POST /api/public/meta/send-order-confirmation` (X-API-Key) — body
+  {to, order_ref, items[{name,qty,price}], total, customer_name, address,
+  store_name, callback_url}. Renders the card + buttons whose ids are
+  `apiord_ok_<token>`/`apiord_no_<token>`, stores a
+  `meta_test_order_confirmations` row (status pending) and returns
+  `callback_secret` (per-confirmation, for HMAC verification).
+- `GET /api/public/meta/order-confirmation/{order_ref}` — poll
+  status: pending|confirmed|cancelled|failed.
+- Tap capture: `MetaTestWebhookService::handleOrderConfirmationTap`
+  intercepts `apiord_*` button_reply ids BEFORE the seller-bot dispatch
+  (consumed — bot never sees them) → updates the row →
+  `SendMetaTestOrderConfirmationCallbackJob` POSTs to callback_url with
+  `X-Wavixa-Signature` = HMAC-SHA256(rawBody, callback_secret), 4 tries.
+- Text «1»/«2» replies are NOT mapped for API cards (bot may still answer
+  them as chat) — buttons only.
+- Key for suqlive: api_keys id 30 (user 164, meta_phone_number_id 65).

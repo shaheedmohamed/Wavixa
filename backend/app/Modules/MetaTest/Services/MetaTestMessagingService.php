@@ -328,6 +328,62 @@ class MetaTestMessagingService
     }
 
     /**
+     * Send an image by public URL — Cloud API accepts {link} without a media
+     * upload, which suits catalog product shots hosted on the store domain.
+     */
+    public function sendImageLink(MetaTestPhoneNumber $phone, string $to, string $imageUrl, ?string $caption = null, ?MetaTestMessage $replyTo = null): MetaTestMessage
+    {
+        $connection = $phone->waba->connection;
+        if (!$connection) {
+            throw new MetaTestApiException('No connected Meta WhatsApp account found.', 404);
+        }
+
+        $mediaBlock = ['link' => $imageUrl];
+        if ($caption) {
+            $mediaBlock['caption'] = $caption;
+        }
+
+        $payload = [
+            'messaging_product' => 'whatsapp',
+            'recipient_type' => 'individual',
+            'to' => $this->normalizePhone($to),
+            'type' => 'image',
+            'image' => $mediaBlock,
+        ];
+
+        if ($replyTo?->meta_message_id) {
+            $payload['context'] = ['message_id' => $replyTo->meta_message_id];
+        }
+
+        $result = $this->client->request(
+            'POST',
+            "/{$phone->meta_phone_number_id}/messages",
+            $payload,
+            $connection->access_token
+        );
+
+        $message = MetaTestMessage::create([
+            'user_id' => $phone->user_id,
+            'api_key_id' => $this->apiKeyId,
+            'phone_number_id' => $phone->id,
+            'meta_message_id' => $result['messages'][0]['id'] ?? null,
+            'direction' => MetaTestMessage::DIRECTION_OUTGOING,
+            'from_phone' => $phone->phone_number,
+            'to_phone' => $this->normalizePhone($to),
+            'body' => $caption,
+            'message_type' => 'image',
+            'reply_to_id' => $replyTo?->id,
+            'raw_payload' => array_merge($result, ['image' => $mediaBlock]),
+            'status' => MetaTestMessage::STATUS_SENT,
+            'sent_at' => now(),
+        ]);
+
+        $this->mirrorToWhatsAppLog($message, "[image] " . ($caption ?? $imageUrl));
+
+        return $message;
+    }
+
+    /**
      * Send a read receipt to Meta so the customer sees blue ticks.
      */
     public function markReadOnMeta(MetaTestPhoneNumber $phone, string $metaMessageId): void

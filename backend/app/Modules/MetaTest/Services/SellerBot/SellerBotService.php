@@ -75,6 +75,23 @@ class SellerBotService
     }
 
     /**
+     * Owner stealth markers on coexistence app echoes: a message STARTING
+     * with «..» silences the bot in that chat until a later message ENDING
+     * in «...» wakes it. Start-marker wins («...» alone = pause). Only ever
+     * evaluated on owner echoes — customers type dots constantly.
+     */
+    public static function isDotPauseText(string $body): bool
+    {
+        return str_starts_with(trim($body), '..');
+    }
+
+    public static function isDotResumeText(string $body): bool
+    {
+        $t = trim($body);
+        return !self::isDotPauseText($t) && str_ends_with($t, '...');
+    }
+
+    /**
      * Customer-side opt-out — stricter than owner stop so shopping phrases
      * like «بلاش العرض ده هات قطعة واحدة» never mute the bot mid-order.
      */
@@ -164,22 +181,25 @@ class SellerBotService
             return;
         }
 
-        // Anti-loop governors — anti-ban backstops.
+        // Anti-loop governors — backstops only. On the official Cloud API the
+        // ban risk that motivated the old 25/200 caps doesn't exist; these stay
+        // high enough that real chats never hit them but a runaway loop still
+        // gets caught.
         $contactDigits = preg_replace('/\D/', '', (string) $conversation->contact_jid);
         $exemptChat = self::isExemptContact($settings, $contactDigits);
         $recentReplies = SellerBotLog::where('conversation_id', $conversation->id)
             ->where('event', 'ai_reply')
             ->where('created_at', '>=', now()->subHour())
             ->count();
-        if (!$exemptChat && $recentReplies >= 25) {
-            $this->log($settings, $conversation, $incoming, 'rate_limited', 'سقف 25 رد/ساعة على الشات — هدوء إجباري مضاد للحظر');
+        if (!$exemptChat && $recentReplies >= 200) {
+            $this->log($settings, $conversation, $incoming, 'rate_limited', 'سقف 200 رد/ساعة على الشات — هدوء إجباري مضاد للحظر');
             return;
         }
         if (SellerBotLog::where('phone_number_id', $settings->phone_number_id)
             ->where('event', 'ai_reply')
             ->where('created_at', '>=', now()->subHour())
-            ->count() >= 200) {
-            $this->log($settings, $conversation, $incoming, 'rate_limited_session', 'سقف 200 رد/ساعة للحساب — هدوء إجباري');
+            ->count() >= 2000) {
+            $this->log($settings, $conversation, $incoming, 'rate_limited_session', 'سقف 2000 رد/ساعة للحساب — هدوء إجباري');
             return;
         }
 
@@ -206,6 +226,12 @@ class SellerBotService
         if ($body === '' && $incoming->message_type === 'location' && is_array($loc)) {
             $body = "[العميل بعت موقعه على الخريطة: {$loc['latitude']}, {$loc['longitude']}]"
                 . (!empty($loc['address']) ? " — {$loc['address']}" : '');
+        }
+        if ($body === '' && in_array($incoming->message_type, ['audio', 'voice', 'ptt'], true)) {
+            $transcript = $this->transcribeVoiceMessage($incoming);
+            if ($transcript !== null && trim($transcript) !== '') {
+                $body = "[رسالة صوتية من العميل]: {$transcript}";
+            }
         }
         if ($body === '') {
             $this->log($settings, $conversation, $incoming, 'skipped', 'رسالة بدون نص (وسائط/غيرها)');
@@ -379,6 +405,7 @@ class SellerBotService
         } catch (\Throwable $e) {
             $this->setTyping($session, $conversation->contact_jid, false);
             $this->log($settings, $conversation, $incoming, 'error', 'فشل توليد الرد: ' . $e->getMessage());
+            $this->sendAiDownFallback($settings, $session, $conversation);
             return;
         }
 
@@ -455,6 +482,30 @@ class SellerBotService
             'memory' => $memory,
             'last_products' => $updatedLastProducts ?: null,
         ]);
+
+        // Product shots go out ONLY when the customer asks (صورة/شكل/وريني)
+        // — up to 3 of the focused products, resend allowed since the ask is
+        // explicit. Never auto-attach an image just because a product is new.
+        $explicitImageAsk = (bool) preg_match('/(صوره|صورة|صور|شكل|شكله|ورني|وريني|ارني|ارنى|بالصورة|بصورة|فوتو|اشوف|نشوف|شوفه|شوفة|شوف المنتج)/u', SellerBotProduct::normalizeName($body));
+        if ($explicitImageAsk) {
+            $sentImageIds = array_map('strval', (array) ($memory['sent_image_ids'] ?? []));
+            foreach (collect($focusedProducts)->take(3) as $ip) {
+                $imgUrl = trim((string) ($ip['image'] ?? ''));
+                $imgId = (string) ($ip['id'] ?? '');
+                if ($imgUrl === '' || $imgId === '') {
+                    continue;
+                }
+                if ($this->sendProductImage($settings, $session, $conversation, $imgUrl, (string) ($ip['name'] ?? ''))) {
+                    if (!in_array($imgId, $sentImageIds, true)) {
+                        $sentImageIds[] = $imgId;
+                    }
+                }
+            }
+            if ($sentImageIds !== (array) ($memory['sent_image_ids'] ?? [])) {
+                $memory['sent_image_ids'] = $sentImageIds;
+                $state->update(['memory' => $memory]);
+            }
+        }
 
         // Notify owner/agents if the bot flagged an existing-order or human handoff case.
         if (!empty($result['handoff_needed'])) {
@@ -1054,7 +1105,7 @@ class SellerBotService
             return '';
         }
 
-        $lines = ["حسبة الشحن والتوصيل الرسمية لمحافظة «{$gov['name']}» (شحن المحافظة {$gov['fee']} ج + تحصيل COD 9 ج + رسوم المنتج الإضافية إن وجدت):"];
+        $lines = ["حسبة الشحن والتوصيل الرسمية لمحافظة «{$gov['name']}» — الأرقام دي ليك أنت بس: للعميل اعرض «الشحن والتوصيل كله X جنيه شامل الدفع عند الاستلام» كرقم واحد، وممنوع تفصّل بنودها (منتج/محافظة/تحصيل) في الرد لأن العميل بيفهم إن الشحن مكرر:"];
 
         // If we have active_items from memory, run live /api/bot/quote on them first.
         $quotedActiveIds = [];
@@ -1077,8 +1128,8 @@ class SellerBotService
             $price = is_numeric($p['price'] ?? null) ? (float) $p['price'] : null;
             if ($price !== null) {
                 $total1 = $price + $pFee + $gov['fee'] + 9;
-                $shipSum = $pFee + $gov['fee'];
-                $lines[] = "• {$p['name']} (قطعة واحدة): سعر {$price} + شحن إجمالي {$shipSum} (محافظة {$gov['fee']} + منتج {$pFee}) + 9 تحصيل = الإجمالي النهائي {$total1} جنيه.";
+                $shipAll = $pFee + $gov['fee'] + 9;
+                $lines[] = "• {$p['name']} (قطعة واحدة): سعر {$price} + شحن وتوصيل شامل {$shipAll} = الإجمالي النهائي {$total1} جنيه.";
             }
             if (!empty($p['offers']) && is_array($p['offers'])) {
                 foreach ($p['offers'] as $o) {
@@ -1089,12 +1140,30 @@ class SellerBotService
                     $op = $o['price'] ?? $o['total'] ?? null;
                     if ($oq >= 2 && is_numeric($op)) {
                         $free = !empty($o['free_shipping']);
-                        $shipTotal = $free ? 0 : ($pFee + $gov['fee']);
-                        $totalOffer = (float) $op + $shipTotal + 9;
+                        $shipTotal = ($free ? 0 : ($pFee + $gov['fee'])) + 9;
+                        $totalOffer = (float) $op + $shipTotal;
                         $lbl = $o['label'] ?? "{$oq} قطع";
-                        $lines[] = "  - عرض {$lbl} (×{$oq}): سعر العرض {$op} + شحن {$shipTotal} + 9 تحصيل = الإجمالي النهائي {$totalOffer} جنيه.";
+                        $lines[] = "  - عرض {$lbl} (×{$oq}): سعر العرض {$op} + شحن وتوصيل شامل {$shipTotal} = الإجمالي النهائي {$totalOffer} جنيه.";
                     }
                 }
+            }
+        }
+
+        // Combined quote when the customer is weighing 2+ products: the
+        // governorate fee is charged ONCE per shipment — quoting each item
+        // with its own all-in shipping makes customers think shipping is
+        // duplicated («ليه الشحن مكرر»).
+        if (count($focusedProducts) >= 2) {
+            $sum = 0.0;
+            $fees = 0.0;
+            foreach (array_slice($focusedProducts, 0, 3) as $p) {
+                $sum += is_numeric($p['price'] ?? null) ? (float) $p['price'] : 0;
+                $fees += is_numeric($p['shipping_fee'] ?? null) ? (float) $p['shipping_fee'] : 0;
+            }
+            if ($sum > 0) {
+                $shipAll = $fees + $gov['fee'] + 9;
+                $combined = $sum + $shipAll;
+                $lines[] = "• لو العميل خدهم مع بعض في شحنة واحدة: إجمالي المنتجات {$sum} + شحن وتوصيل شامل {$shipAll} = {$combined} جنيه (الشحن بيتحسب مرة واحدة للشحنة كلها — مش لكل منتج).";
             }
         }
 
@@ -2244,7 +2313,7 @@ class SellerBotService
 
         $messages = $this->normalizeChatMessages($messages, $body);
 
-        $result = $this->callAI($settings, $messages, 2400);
+        $result = $this->callAI($settings, $messages, 1000);
         $parsed = $this->parseJson($result['reply']) ?? $this->salvageParsed($result['reply']);
 
         if ($parsed === null) {
@@ -2373,13 +2442,11 @@ class SellerBotService
         $remaining = collect($catalog)->reject(fn ($p) => in_array((string) ($p['id'] ?? ''), $focusedIds, true))->values();
         if ($remaining->isNotEmpty() && count($catalog) <= 60) {
             $catalogIndexText = $remaining->map(function ($p) {
-                $fee = is_numeric($p['shipping_fee'] ?? null) ? $p['shipping_fee'] : 0;
                 $offers = '';
                 if (!empty($p['offers']) && is_array($p['offers'])) {
                     $offers = ' | عروض: ' . collect($p['offers'])->map(fn ($o) => is_array($o) ? (($o['label'] ?? ($o['qty'] ?? '?')) . '=' . ($o['price'] ?? '?')) : (string) $o)->implode('، ');
                 }
-                $stock = ($p['stock'] !== null && $p['stock'] !== '') ? $p['stock'] : '?';
-                return "[كود {$p['id']}] {$p['name']} — {$p['price']} ج (شحن منتج {$fee} ج) — مخزون {$stock}{$offers}";
+                return "[كود {$p['id']}] {$p['name']} — {$p['price']} ج{$offers}";
             })->implode("\n");
         }
 
@@ -2423,7 +2490,7 @@ class SellerBotService
                 '2. ممنوع تقترح على العميل أي منتج ما طلبوش أو ما سألش عنه! اتكلم فقط عن المنتج اللي العميل سأل عنه أو اختاره. فقط لو سأل «عندكم إيه تاني؟» أو طلب بديل أو طلب حاجة غير متوفرة عندنا، تقدر ترشحله بديل مناسب باختصار.',
                 '3. لو في المحادثة رسالة من موظف بشري أو إشعار متجر، لا تنتحل شخصيته ولا تخالف كلامه. ولو العميل بيرد على تأكيد أوردر قديم من المتجر تفاصيله مش مكتوبة في الشات — ممنوع تخترع سعر أو منتج؛ حط handoff_needed=true وبلغه إن مسؤول المتابعة هيتواصل معاه/يأكد الشحن.',
                 '4. فهرس باقي منتجات المتجر للمعرفة فقط عشان متقولش أبداً على منتج موجود إنه مش ظاهر في السيستم، أو لو العميل كتبه بلفظ عامي مختلف (مثل مسدس المياه = مسدس غسيل لاسلكي، لزقة الكعب = لاصقات كنوكي). لو سؤاله عام ويطابق أكتر من منتج (مثل جهاز المساج)، اعرض المطابقين بس بأسعارهم وخليه يختار.',
-                '5. التسعير الدقيق فقط: السعر النهائي = سعر المنتج أو الباقة + رسوم الشحن الإضافية للمنتج (مذكورة جنب كل منتج) + شحن المحافظة (39 قاهرة/جيزة/اسكندرية/وجه بحري/فيوم/بني سويف/منيا — 47 صعيد — 70 مطروح/سيناء/بحر أحمر/وادي جديد) + 9 جنيه COD. ممنوع تماماً تخمين أرقام شحن زي 60 أو 65 من دماغك! لو لسه معرفش محافظته قول سعر المنتج ورسوم شحن المنتج الإضافية إن وجدت واسأله عن محافظته لحساب الشحن بدقة.',
+                '5. التسعير الدقيق فقط: السعر النهائي = سعر المنتج أو الباقة + رسوم الشحن الإضافية للمنتج (مذكورة جنب كل منتج) + شحن المحافظة (39 قاهرة/جيزة/اسكندرية/وجه بحري/فيوم/بني سويف/منيا — 47 صعيد — 70 مطروح/سيناء/بحر أحمر/وادي جديد) + 9 جنيه COD. ممنوع تماماً تخمين أرقام شحن زي 60 أو 65 من دماغك! لو لسه معرفش محافظته قول سعر المنتج بس واسأله عن محافظته لحساب الشحن بدقة — وممنوع تسمّي رسوم شحن المنتج بالجنيه في الرد لأن العميل بيفهمها الشحن كله. واعرض الشحن للعميل كرقم واحد شامل («الشحن والتوصيل كله X جنيه شامل الدفع عند الاستلام») — ممنوع تفصّل بنود الشحن (منتج/محافظة/تحصيل) في ردك لأن العميل بيفهمها شحن مكرر. ولو بيتكلم على أكتر من منتج اعرض الإجمالي المجمع بشحنة واحدة (شحن المحافظة مرة واحدة)، مش كل منتج بسعره الشامل لوحده.',
                 '6. قاعدة تسجيل الأوردر (حاسمة): معنى order_ready=true هو «ابعت كارت الأزرار (تأكيد / إلغاء) للعميل الآن» — هو مش بيثبّت الأوردر نهائياً من ورا العميل، بل بيعرضله الملخص والأزرار يضغط منها. لذلك أول ما يتحدد المنتج والكمية وتكون بياناته المطلوبة (الاسم والعنوان) مكتملة (سواء بعتها دلوقتي أو محفوظة في collected وقال «على نفس العنوان») والعميل أبدى رغبة الشراء («عايز أطلب/ابعته/عايزه/هاته/تمام سجل» أو عدّل طلبه المعلق) — حط order_ready=true فوراً مع items كاملة بـ product_id الحقيقي! ممنوع تسأله في رسالة نصية «تأكد وأنا أسجل» والبيانات أصلاً معاك! وبالمقابل ممنوع تقول «طلبك اتسجل» و order_ready=false.',
                 '7. لا تعد بأفعال لاحقة («هراجع حالاً وارجعلك»): كل معلومتك موجودة قدامك هنا. لينك المنتج بيتبعت فقط لما يطلب صور/تفاصيل/لينك — وللمنتج المطلوب بس.',
                 '8. ممنوع التكرار الحرفي: متعيدش نفس الصياغة ولا نفس التحية اللي قلتها قبل كده في الشات حرفياً. حتى لو العميل كرر نفس سؤاله بالظبط، غيّر ترتيب الجمل والعبارات والافتتاحية زي بياع طبيعي — حافظ على المعلومات الصح بس مترددهاش زي آلة.',
@@ -2471,6 +2538,15 @@ class SellerBotService
             (string) config('services.openrouter.default_model', 'google/gemini-3.8-flash'),
             'google/gemini-3.8-flash',
             'openai/gpt-4.1-mini',
+            // Last-resort free-tier rescue when the key is out of credits —
+            // several candidates because free models rate-limit/disappear often.
+            'nvidia/nemotron-3-ultra-550b-a55b:free',
+            'google/gemma-4-31b-it:free',
+            'google/gemma-4-26b-a4b-it:free',
+            'particle-ai/particle-1:free',
+            'nvidia/nemotron-3.5-super-vl:free',
+            'nvidia/nemotron-3.5-lightning:free',
+            'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
         ])));
         $errors = [];
 
@@ -2490,7 +2566,11 @@ class SellerBotService
                 }
                 foreach ($orCandidates as $candidate) {
                     try {
-                        return $this->viaOpenRouter($candidate, $messages, $maxTokens);
+                        // :free models cost nothing, so a high token ceiling is
+                        // safe — and reasoning variants burn ~1k tokens thinking
+                        // before answering (the old 1k cap came back EMPTY).
+                        $cap = str_ends_with($candidate, ':free') ? max($maxTokens, 4000) : $maxTokens;
+                        return $this->viaOpenRouter($candidate, $messages, $cap);
                     } catch (\Throwable $e) {
                         $errors[] = "{$candidate}: " . $e->getMessage();
                     }
@@ -2749,6 +2829,19 @@ class SellerBotService
             'تمام يا فندم، هسكت دلوقتي — لو احتجتني في أي وقت ابعتلي «اشتغل» ✋');
     }
 
+    /**
+     * Total AI outage — never leave the customer on read. One holding reply
+     * per conversation per hour so a persistent outage doesn't spam the thread.
+     */
+    private function sendAiDownFallback(SellerBotSetting $settings, MetaTestPhoneNumber $session, SellerBotConversation $conversation): void
+    {
+        if (!Cache::add('sbot_ai_down_' . $conversation->id, 1, now()->addHour())) {
+            return;
+        }
+        $this->sendText($settings, $session, $conversation,
+            'لحظة واحدة يا فندم 🙏 فيه ضغط على النظام دلوقتي وهرد على حضرتك في أقرب وقت');
+    }
+
     private function sendText(SellerBotSetting $settings, MetaTestPhoneNumber $session, SellerBotConversation $conversation, string $text): ?MetaTestMessage
     {
         if ($this->humanPauseActive($conversation)) {
@@ -2772,6 +2865,114 @@ class SellerBotService
             Log::warning('SellerBot meta text send failed: ' . $e->getMessage());
             return null;
         }
+    }
+
+    /**
+     * Product shot send — same guards as sendText (human pause + 24h window).
+     */
+    private function sendProductImage(SellerBotSetting $settings, MetaTestPhoneNumber $session, SellerBotConversation $conversation, string $imageUrl, string $caption): ?MetaTestMessage
+    {
+        if ($this->humanPauseActive($conversation)) {
+            return null;
+        }
+        if (!$this->within24hWindow($session, $conversation->contact_jid)) {
+            return null;
+        }
+        try {
+            return (new MetaTestMessagingService($settings->user_id))
+                ->sendImageLink($session, $conversation->contact_jid, $imageUrl, $caption !== '' ? mb_substr($caption, 0, 200) : null);
+        } catch (\Throwable $e) {
+            Log::warning('SellerBot meta image send failed: ' . $e->getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * Transcribe an incoming voice/audio message. Result is cached on the
+     * row's raw_payload['transcript'] so each file is billed once.
+     */
+    public function transcribeVoiceMessage(MetaTestMessage $m): ?string
+    {
+        if (!in_array($m->message_type, ['audio', 'voice', 'ptt'], true)) {
+            return null;
+        }
+        $payload = is_array($m->raw_payload) ? $m->raw_payload : [];
+        if (!empty($payload['transcript'])) {
+            return (string) $payload['transcript'];
+        }
+        try {
+            $info = (new MetaTestMessagingService($m->user_id))->getMediaInfo($m);
+            $url = $info['url'] ?? null;
+            if (!$url) {
+                return null;
+            }
+            $bin = Http::withToken($info['token'])->timeout(30)->get($url);
+            if (!$bin->successful()) {
+                return null;
+            }
+            $text = $this->transcribeAudioBytes(base64_encode($bin->body()), (string) ($info['mime_type'] ?? 'audio/ogg'));
+            if ($text !== null && trim($text) !== '') {
+                $payload['transcript'] = trim($text);
+                $m->raw_payload = $payload;
+                $m->save();
+                return trim($text);
+            }
+        } catch (\Throwable $e) {
+            Log::debug('SellerBot voice transcribe failed: ' . $e->getMessage());
+        }
+        return null;
+    }
+
+    /**
+     * Voice → text. Gemini direct first (free-tier friendly), OpenRouter's
+     * audio-capable model second. Returns null when no key can serve it.
+     */
+    private function transcribeAudioBytes(string $b64, string $mime): ?string
+    {
+        $prompt = 'Transcribe this Egyptian Arabic WhatsApp voice note exactly as spoken, in Arabic script. Output ONLY the transcription — no translation, no commentary. If unintelligible, output exactly: غير واضح';
+
+        $gKey = (string) config('services.gemini.api_key');
+        if ($gKey !== '') {
+            try {
+                $model = (string) config('services.gemini.default_model', 'gemini-2.5-flash');
+                $resp = Http::timeout(60)->post(
+                    "https://generativelanguage.googleapis.com/v1beta/models/{$model}:generateContent?key={$gKey}",
+                    ['contents' => [['parts' => [
+                        ['inline_data' => ['mime_type' => $mime, 'data' => $b64]],
+                        ['text' => $prompt],
+                    ]]]]
+                );
+                $t = data_get($resp->json(), 'candidates.0.content.parts.0.text');
+                if (is_string($t) && trim($t) !== '') {
+                    return trim($t);
+                }
+            } catch (\Throwable $e) {
+                Log::debug('SellerBot gemini transcribe failed: ' . $e->getMessage());
+            }
+        }
+
+        $orKey = (string) config('services.openrouter.api_key');
+        if ($orKey !== '') {
+            foreach (['google/gemini-3.8-flash', 'google/gemini-2.5-flash'] as $orModel) {
+                try {
+                    $resp = Http::timeout(60)->withToken($orKey)->post('https://openrouter.ai/api/v1/chat/completions', [
+                        'model' => $orModel,
+                        'messages' => [['role' => 'user', 'content' => [
+                            ['type' => 'input_audio', 'input_audio' => ['data' => $b64, 'format' => 'ogg']],
+                            ['type' => 'text', 'text' => $prompt],
+                        ]]],
+                    ]);
+                    $t = data_get($resp->json(), 'choices.0.message.content');
+                    if (is_string($t) && trim($t) !== '') {
+                        return trim($t);
+                    }
+                } catch (\Throwable $e) {
+                    Log::debug("SellerBot OR transcribe ({$orModel}) failed: " . $e->getMessage());
+                }
+            }
+        }
+
+        return null;
     }
 
     private function sendInteractive(MetaTestPhoneNumber $session, SellerBotConversation $conversation, array $spec, int $userId): ?MetaTestMessage

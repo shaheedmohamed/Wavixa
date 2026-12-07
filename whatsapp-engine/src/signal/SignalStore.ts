@@ -25,6 +25,12 @@ export const generateSignalKeyPair = (): SignalKeyPair => {
 export class SignalStore {
   private sessions = new Map<string, SessionRecord>();
   private readonly onPersist: () => void;
+  // Short-lived memory grace cache for just-consumed one-time prekeys so
+  // concurrent burst pkmsgs referencing the same server-cached preKeyId
+  // before our reply lands don't fail with "Invalid PreKey ID".
+  private readonly recentlyRemovedPreKeys = new Map<string, { pair: IKeyPair; at: number }>();
+  private static readonly REMOVED_PREKEY_TTL_MS = 30 * 60 * 1000;
+  private static readonly MAX_REMOVED_PREKEYS = 256;
 
   constructor(
     private readonly creds: WaCreds & { signalSessions?: Record<string, SessionRecordData> },
@@ -57,7 +63,14 @@ export class SignalStore {
 
   public loadPreKey(preKeyId: number): IKeyPair | undefined {
     const id = preKeyId.toString();
-    return this.creds.preKeys?.[id] ?? this.creds.retryPreKeys?.[id];
+    const live = this.creds.preKeys?.[id] ?? this.creds.retryPreKeys?.[id];
+    if (live) return live;
+    const recent = this.recentlyRemovedPreKeys.get(id);
+    if (recent && Date.now() - recent.at < SignalStore.REMOVED_PREKEY_TTL_MS) {
+      return recent.pair;
+    }
+    if (recent) this.recentlyRemovedPreKeys.delete(id);
+    return undefined;
   }
 
   public preKeyIdRange(): string {
@@ -81,13 +94,23 @@ export class SignalStore {
 
   public removePreKey(preKeyId: number): void {
     const id = preKeyId.toString();
+    let removedPair: IKeyPair | undefined;
     if (this.creds.preKeys && id in this.creds.preKeys) {
+      removedPair = this.creds.preKeys[id];
       delete this.creds.preKeys[id];
       this.onPersist();
     }
     if (this.creds.retryPreKeys && id in this.creds.retryPreKeys) {
+      removedPair = removedPair ?? this.creds.retryPreKeys[id];
       delete this.creds.retryPreKeys[id];
       this.onPersist();
+    }
+    if (removedPair) {
+      this.recentlyRemovedPreKeys.set(id, { pair: removedPair, at: Date.now() });
+      if (this.recentlyRemovedPreKeys.size > SignalStore.MAX_REMOVED_PREKEYS) {
+        const oldest = this.recentlyRemovedPreKeys.keys().next().value;
+        if (oldest !== undefined) this.recentlyRemovedPreKeys.delete(oldest);
+      }
     }
   }
 

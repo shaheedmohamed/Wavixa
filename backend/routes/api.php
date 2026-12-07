@@ -576,6 +576,8 @@ Route::middleware(['api', HandleCors::class])->group(function () {
             Route::post('/send-message', [\App\Http\Controllers\PublicApi\PublicMetaWhatsAppController::class, 'sendMessage']);
             Route::post('/send-template', [\App\Http\Controllers\PublicApi\PublicMetaWhatsAppController::class, 'sendTemplate']);
             Route::post('/send-bulk', [\App\Http\Controllers\PublicApi\PublicMetaWhatsAppController::class, 'sendBulk']);
+            Route::post('/send-order-confirmation', [\App\Http\Controllers\PublicApi\PublicMetaWhatsAppController::class, 'sendOrderConfirmation']);
+            Route::get('/order-confirmation/{ref}', [\App\Http\Controllers\PublicApi\PublicMetaWhatsAppController::class, 'orderConfirmationStatus']);
             Route::get('/campaigns/{id}', [\App\Http\Controllers\PublicApi\PublicMetaWhatsAppController::class, 'campaignStatus']);
             Route::get('/messages/{id}', [\App\Http\Controllers\PublicApi\PublicMetaWhatsAppController::class, 'messageStatus']);
         });

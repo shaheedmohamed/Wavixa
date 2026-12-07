@@ -202,6 +202,20 @@ export class WaClient extends EventEmitter {
   public readonly signalStore: SignalStore;
   public readonly senderKeyStore: SenderKeyStore;
   private readonly senderKeyCipher: SenderKeyCipher;
+  private readonly decryptQueues = new Map<string, Promise<unknown>>();
+
+  private withDecryptLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
+    const prev = this.decryptQueues.get(key) || Promise.resolve();
+    const run = prev.catch(() => undefined).then(fn);
+    const tail = run.then(() => undefined, () => undefined);
+    this.decryptQueues.set(key, tail);
+    tail.then(() => {
+      if (this.decryptQueues.get(key) === tail) {
+        this.decryptQueues.delete(key);
+      }
+    });
+    return run;
+  }
 
   /**
    * Per-collection syncd integrity state (version + LtHash over mutation
@@ -499,8 +513,12 @@ export class WaClient extends EventEmitter {
         // Ack immediately — decrypt/LID-resolution must not hold up the
         // server ack or WhatsApp will re-queue and redeliver the stanza.
         void this.ackMessageNode(node).catch(() => undefined);
-        // decrypt enc payloads and emit 'message' event
-        const encNodes = getBinaryNodeChildren(node, 'enc');
+        // decrypt enc payloads and emit 'message' event (process pkmsg/msg before skmsg so
+        // inline SKDM distributions land before group payload decryption).
+        const encNodes = getBinaryNodeChildren(node, 'enc').slice().sort((a, b) => {
+          const rank = (t?: string) => (t === 'pkmsg' ? 0 : t === 'msg' ? 1 : 2);
+          return rank(a.attrs.type) - rank(b.attrs.type);
+        });
         let decryptedAny = false;
         for (const encNode of encNodes) {
           try {
@@ -515,35 +533,43 @@ export class WaClient extends EventEmitter {
               node.attrs.participant_pn ||
               node.attrs.participant_lid ||
               node.attrs.from!;
-            const cipher = new SessionCipher(this.signalStore, from);
-            const plaintext =
-              encType === 'pkmsg'
-                ? await cipher.decryptPreKeyWhisperMessage(ciphertext)
-                : encType === 'msg'
-                  ? await cipher.decryptWhisperMessage(ciphertext)
-                  : encType === 'skmsg'
-                    ? await this.senderKeyCipher.decrypt(
-                        ciphertext,
-                        String(node.attrs.from),
-                        from,
-                      )
-                    : undefined;
-            if (!plaintext) continue;
-            decryptedAny = true;
-            // strip random pad (last byte = pad length)
-            const padLen = plaintext[plaintext.length - 1]!;
-            const unpadded =
-              padLen > 0 && padLen <= plaintext.length
-                ? plaintext.subarray(0, plaintext.length - padLen)
-                : plaintext;
-            const decoded = await WaProto.decodeMessage(Buffer.from(unpadded));
+            const lockKey =
+              encType === 'skmsg'
+                ? `sk:${node.attrs.from}|${from}`
+                : `sig:${from}`;
+            const { plaintext, decoded } = await this.withDecryptLock(lockKey, async () => {
+              const cipher = new SessionCipher(this.signalStore, from);
+              const pt =
+                encType === 'pkmsg'
+                  ? await cipher.decryptPreKeyWhisperMessage(ciphertext)
+                  : encType === 'msg'
+                    ? await cipher.decryptWhisperMessage(ciphertext)
+                    : encType === 'skmsg'
+                      ? await this.senderKeyCipher.decrypt(
+                          ciphertext,
+                          String(node.attrs.from),
+                          from,
+                        )
+                      : undefined;
+              if (!pt) return { plaintext: undefined, decoded: undefined };
+              // strip random pad (last byte = pad length)
+              const padLen = pt[pt.length - 1]!;
+              const unpadded =
+                padLen > 0 && padLen <= pt.length
+                  ? pt.subarray(0, pt.length - padLen)
+                  : pt;
+              const dec = await WaProto.decodeMessage(Buffer.from(unpadded));
 
-            // A pairwise-encrypted message may carry a sender-key distribution
-            // for a group/broadcast the author posts to — store it so later
-            // skmsg payloads from that author decrypt.
-            void this.processSenderKeyDistribution(decoded, from).catch((e) =>
-              logger.debug({ err: e }, 'sender-key distribution processing failed'),
-            );
+              // A pairwise-encrypted message may carry a sender-key distribution
+              // for a group/broadcast the author posts to — await it here so a
+              // companion skmsg in the same stanza (or next microtask) sees it.
+              await this.processSenderKeyDistribution(dec, from).catch((e) =>
+                logger.debug({ err: e }, 'sender-key distribution processing failed'),
+              );
+              return { plaintext: pt, decoded: dec };
+            });
+            if (!plaintext || !decoded) continue;
+            decryptedAny = true;
 
             // Protocol-level payloads (history sync, key shares, edits) are
             // not chat messages — route them to their own handlers.
@@ -830,6 +856,9 @@ export class WaClient extends EventEmitter {
 
       case 'notification': {
         void this.ackStanza(node);
+        if (node.attrs.type === 'w:gp2' && node.attrs.from) {
+          this.groupMetaCache.delete(node.attrs.from);
+        }
         // A peer reporting media fetch/decrypt failure asks us to re-upload;
         // log it verbatim so the failure mode is visible instead of silent.
         if (
@@ -2753,7 +2782,9 @@ export class WaClient extends EventEmitter {
    * form plus `pn`/`lid` companion attrs the server started including for
    * migrated members.
    */
-  public async getGroupMetadata(jid: string): Promise<{
+  private groupMetaCache = new Map<string, { meta: any; expires: number }>();
+
+  public async getGroupMetadata(jid: string, force = false): Promise<{
     id: string;
     subject?: string;
     owner?: string;
@@ -2775,6 +2806,13 @@ export class WaClient extends EventEmitter {
     const gid = jid.includes('@')
       ? jid
       : jidEncode(jid.replace(/\D/g, ''), 'g.us');
+
+    if (!force) {
+      const cached = this.groupMetaCache.get(gid);
+      if (cached && cached.expires > Date.now()) {
+        return cached.meta;
+      }
+    }
 
     const result = await this.query(
       {
@@ -2818,7 +2856,7 @@ export class WaClient extends EventEmitter {
       },
     );
 
-    return {
+    const meta = {
       id: gid,
       subject: group.attrs.subject ? String(group.attrs.subject) : undefined,
       owner: group.attrs.owner
@@ -2844,6 +2882,9 @@ export class WaClient extends EventEmitter {
       addressingMode: group.attrs.addressing_mode ? String(group.attrs.addressing_mode) : undefined,
       participants,
     };
+    this.groupMetaCache.set(gid, { meta, expires: Date.now() + 2 * 60_000 });
+    if (this.groupMetaCache.size > 200) this.groupMetaCache.clear();
+    return meta;
   }
 
   /** Rename a group — <subject> set-query with the raw utf-8 body. */
@@ -3075,8 +3116,10 @@ export class WaClient extends EventEmitter {
       }
     }
 
-    this.deviceListCache.set(key, { devices: deviceJids, expires: Date.now() + 5 * 60_000 });
-    if (this.deviceListCache.size > 500) this.deviceListCache.clear();
+    if (deviceJids.length > 0) {
+      this.deviceListCache.set(key, { devices: deviceJids, expires: Date.now() + 5 * 60_000 });
+      if (this.deviceListCache.size > 500) this.deviceListCache.clear();
+    }
     return deviceJids;
   }
 
@@ -3259,27 +3302,48 @@ export class WaClient extends EventEmitter {
     const meLidUser = jidDecode(this.creds.me.lid || '')?.user;
     const meLidJid = meLidUser ? jidEncode(meLidUser, 'lid') : undefined;
     let stanzaTo = destinationJid;
+    // Self-chat on a LID-migrated account: `to` is the account's routing
+    // identity (@lid — consistent with the participant device nodes), while
+    // deviceSentMessage.destinationJid stays PN (the phone keys "Message
+    // yourself" by PN). PN `to` + lid pkmsg nodes → ack 400.
+    if (jidDecode(destinationJid)?.user === meUser && meLidJid) {
+      stanzaTo = meLidJid;
+    }
     let destCounterpart: string | undefined;
-    const deviceQueryJids = [destinationJid, meJid];
-    try {
-      destCounterpart = (
-        await this.resolveLidUsers([destinationJid], 10_000)
-      ).get(destinationJid);
-      if (destCounterpart) {
-        deviceQueryJids.push(destCounterpart);
-        // A migrated account is addressed by its @lid form end-to-end:
-        // stanza `to` AND participant jids must share one identity form,
-        // mixing PN and LID in one stanza gets ack error 400.
-        if (!destinationJid.endsWith('@lid')) stanzaTo = destCounterpart;
-      }
-    } catch { /* resolution is best-effort */ }
-    if (meLidJid) deviceQueryJids.push(meLidJid);
-
+    const cachedCounterpart = this.lidToPnCache.get(destinationJid);
+    const baseQueries = Array.from(
+      new Set([
+        destinationJid,
+        meJid,
+        ...(meLidJid ? [meLidJid] : []),
+        ...(cachedCounterpart ? [cachedCounterpart] : []),
+      ]),
+    );
+    const [lidMap, ...baseDeviceLists] = await Promise.all([
+      this.resolveLidUsers([destinationJid], 2000).catch(() => new Map<string, string>()),
+      ...baseQueries.map((q) => this.getDeviceList([q]).catch(() => [] as string[])),
+    ]);
+    const deviceQueryJids = [...baseQueries];
     const deviceSet = new Set<string>();
-    for (const q of deviceQueryJids) {
-      try {
-        for (const d of await this.getDeviceList([q])) deviceSet.add(d);
-      } catch { /* one form failing must not kill the other */ }
+    for (const list of baseDeviceLists) {
+      for (const d of list) deviceSet.add(d);
+    }
+    destCounterpart = lidMap.get(destinationJid);
+    if (destCounterpart) {
+      // A migrated account is addressed by its @lid form end-to-end:
+      // stanza `to` AND participant jids must share one identity form,
+      // mixing PN and LID in one stanza gets ack error 400. Self-chat is
+      // the exception — the phone keys "Message yourself" by the PN, so
+      // `to` stays PN while participant device nodes remain @lid.
+      if (!destinationJid.endsWith('@lid') && jidDecode(destinationJid)?.user !== meUser) {
+        stanzaTo = destCounterpart;
+      }
+      if (!baseQueries.includes(destCounterpart)) {
+        deviceQueryJids.push(destCounterpart);
+        try {
+          for (const d of await this.getDeviceList([destCounterpart])) deviceSet.add(d);
+        } catch { /* one form failing must not kill the other */ }
+      }
     }
     const devices = [...deviceSet];
     // Fallback migration evidence: when the dedicated `lid` usync dies
@@ -3328,6 +3392,18 @@ export class WaClient extends EventEmitter {
       (isMe ? meRecipients : otherRecipients).push(dJid);
     }
 
+    // usync does not enumerate own-account devices, so a self-chat device
+    // query can return the bare account node without the primary phone.
+    // Address device :0 explicitly — same targeting peer messages use.
+    const destUser = jidDecode(destinationJid)?.user;
+    const isSelfChat = !!destUser && (destUser === meUser || destUser === meLidUser);
+    if (isSelfChat) {
+      const selfPrimary = meLidUser
+        ? jidEncode(meLidUser, 'lid', 0)
+        : jidEncode(meUser, 's.whatsapp.net', 0);
+      if (!meRecipients.includes(selfPrimary)) meRecipients.push(selfPrimary);
+    }
+
     const allRecipients = [...meRecipients, ...otherRecipients];
     if (!allRecipients.length) {
       throw new Error('No devices found for recipient');
@@ -3336,8 +3412,6 @@ export class WaClient extends EventEmitter {
     // owner's phone but delivers NOTHING to the customer — that's the
     // phantom "sent, never arrived" case. Fail loudly instead (self-chat
     // is the only legitimate no-peer-recipient send).
-    const destUser = jidDecode(destinationJid)?.user;
-    const isSelfChat = !!destUser && (destUser === meUser || destUser === meLidUser);
     if (!otherRecipients.length && !isSelfChat) {
       throw new Error(
         `No reachable devices for recipient ${destinationJid} (queried ${deviceQueryJids.length} identity forms)`,
@@ -3429,6 +3503,16 @@ export class WaClient extends EventEmitter {
         : protocolType === 'MESSAGE_EDIT' || protocolType === 14
           ? '1'
           : undefined;
+    // `to` carries the routing identity (@lid for migrated accounts), so the
+    // PN form rides along as peer_recipient_pn — the server needs both to
+    // route a LID-addressed DM (whatsapp-web behavior for all migrated sends,
+    // self-chat included).
+    let peerRecipientPn: string | undefined;
+    if (stanzaTo.endsWith('@lid')) {
+      peerRecipientPn = destinationJid.endsWith('@lid')
+        ? this.lidToPnCache.get(destinationJid) ?? undefined
+        : destinationJid;
+    }
     const stanza: BinaryNode = {
       tag: 'message',
       attrs: {
@@ -3437,6 +3521,7 @@ export class WaClient extends EventEmitter {
         type:
           stanzaType ??
           (message.conversation || message.extendedTextMessage ? 'text' : 'media'),
+        ...(peerRecipientPn ? { peer_recipient_pn: peerRecipientPn } : {}),
         ...(editAttr ? { edit: editAttr } : {}),
       },
       content: [{ tag: 'participants', attrs: {}, content: participants }],
@@ -3485,6 +3570,22 @@ export class WaClient extends EventEmitter {
         attrs: {},
         content: await WaProto.encodeADVSignedDeviceIdentity(account),
       });
+    }
+
+    if (isSelfChat) {
+      logger.info(
+        {
+          msgId,
+          stanzaTo,
+          meJid,
+          meLidJid,
+          meRecipientJids: meRecipients,
+          encTypes: participants.map(
+            (n) => `${(n.attrs as Record<string, string>).jid}:${((getBinaryNodeChild(n, 'enc')?.attrs) || {}).type}`,
+          ),
+        },
+        'outgoing self-chat stanza',
+      );
     }
 
     // await the server ack for this message id
@@ -3583,20 +3684,27 @@ export class WaClient extends EventEmitter {
         },
       });
       await this.assertSessions(targets);
-      for (const deviceJid of targets) {
-        try {
-          const cipher = new SessionCipher(this.signalStore, deviceJid);
-          const { type, body } = await cipher.encrypt(skdmBytes);
-          if (type === 'pkmsg') includeDeviceIdentity = true;
-          participantNodes.push({
-            tag: 'to',
-            attrs: { jid: deviceJid },
-            content: [{ tag: 'enc', attrs: { v: '2', type }, content: body }],
-          });
-          distributedNow.push(deviceJid);
-        } catch (e) {
-          logger.debug({ deviceJid, err: e }, 'skdm encrypt failed for device');
-        }
+      const encrypted = await Promise.all(
+        targets.map(async (deviceJid) => {
+          try {
+            const cipher = new SessionCipher(this.signalStore, deviceJid);
+            const { type, body } = await cipher.encrypt(skdmBytes);
+            return { deviceJid, type, body };
+          } catch (e) {
+            logger.debug({ deviceJid, err: e }, 'skdm encrypt failed for device');
+            return null;
+          }
+        }),
+      );
+      for (const item of encrypted) {
+        if (!item) continue;
+        if (item.type === 'pkmsg') includeDeviceIdentity = true;
+        participantNodes.push({
+          tag: 'to',
+          attrs: { jid: item.deviceJid },
+          content: [{ tag: 'enc', attrs: { v: '2', type: item.type }, content: item.body }],
+        });
+        distributedNow.push(item.deviceJid);
       }
     }
 
@@ -3949,8 +4057,13 @@ export class WaClient extends EventEmitter {
     });
   }
 
+  private mediaConnCache: { auth: string; hosts: string[]; expires: number } | null = null;
+
   /** Fetch a media upload ticket (auth + upload hosts) from the server. */
-  private async getMediaConn(): Promise<{ auth: string; hosts: string[] }> {
+  private async getMediaConn(forceRefresh = false): Promise<{ auth: string; hosts: string[] }> {
+    if (!forceRefresh && this.mediaConnCache && this.mediaConnCache.expires > Date.now()) {
+      return { auth: this.mediaConnCache.auth, hosts: this.mediaConnCache.hosts };
+    }
     const res = await this.query({
       tag: 'iq',
       attrs: { to: S_WHATSAPP_NET, type: 'set', xmlns: 'w:m' },
@@ -3964,6 +4077,8 @@ export class WaClient extends EventEmitter {
     if (!auth || !hosts.length) {
       throw new Error('media_conn query returned no auth/host');
     }
+    const ttlSec = Math.min(300, Math.max(30, Number(mediaConn?.attrs?.ttl) || 240));
+    this.mediaConnCache = { auth, hosts, expires: Date.now() + ttlSec * 1000 };
     return { auth, hosts };
   }
 
@@ -4022,6 +4137,7 @@ export class WaClient extends EventEmitter {
       caption?: string;
       fileName?: string;
       seconds?: number;
+      waveform?: Buffer;
       contextInfo?: Record<string, unknown>;
     },
   ): Promise<{ id: string }> {
@@ -4029,8 +4145,15 @@ export class WaClient extends EventEmitter {
     const mediaPath = waType === 'voice' || waType === 'audio' ? 'audio' : waType;
 
     const enc = MediaManager.encryptMedia(opts.buffer, waType);
-    const conn = await this.getMediaConn();
-    const uploaded = await this.uploadMedia(enc.ciphertext, enc.fileEncSha256, mediaPath, conn);
+    let conn = await this.getMediaConn();
+    let uploaded: { url: string; directPath: string };
+    try {
+      uploaded = await this.uploadMedia(enc.ciphertext, enc.fileEncSha256, mediaPath, conn);
+    } catch {
+      this.mediaConnCache = null;
+      conn = await this.getMediaConn(true);
+      uploaded = await this.uploadMedia(enc.ciphertext, enc.fileEncSha256, mediaPath, conn);
+    }
 
     const base = {
       url: uploaded.url,
@@ -4064,12 +4187,15 @@ export class WaClient extends EventEmitter {
         // Modern WhatsApp clients render a ptt bubble without waveform or
         // duration as unplayable — derive both from the raw audio bytes.
         let seconds = opts.seconds;
-        let waveform: Buffer | undefined;
+        let waveform: Buffer | undefined =
+          opts.waveform && opts.waveform.length === 64 ? opts.waveform : undefined;
         try {
           if (!seconds) {
             seconds = await MediaManager.probeDurationSeconds(opts.buffer);
           }
-          waveform = await MediaManager.computeWaveform(opts.buffer);
+          if (!waveform) {
+            waveform = await MediaManager.computeWaveform(opts.buffer);
+          }
         } catch (err) {
           logger.warn({ err }, 'audio waveform/duration derivation failed; sending without');
         }
