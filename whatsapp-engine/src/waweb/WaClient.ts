@@ -311,7 +311,14 @@ export class WaClient extends EventEmitter {
     });
 
     this.transport.onError((err) => {
-      this.emit('error', err);
+      // Node kills the process when 'error' is emitted with no listener —
+      // a socket dying mid-flight used to take the whole engine down and
+      // flap every session through the reconnect loop.
+      if (this.listenerCount('error') > 0) {
+        this.emit('error', err);
+      } else {
+        logger.warn({ err: String(err) }, 'transport error');
+      }
     });
 
     await this.transport.connect(
@@ -388,7 +395,15 @@ export class WaClient extends EventEmitter {
     }
 
     this.dispatchStanza(frame).catch((err) => {
-      this.emit('error', err instanceof Error ? err : new Error(String(err)));
+      // Same unhandled-'error' guard as onError: e.g. an ack send hitting a
+      // just-closed socket throws 'Connection Closed' inside dispatch —
+      // fatal before, now logged and the reconnect flow owns recovery.
+      const error = err instanceof Error ? err : new Error(String(err));
+      if (this.listenerCount('error') > 0) {
+        this.emit('error', error);
+      } else {
+        logger.warn({ err: error.message, tag: frame.tag }, 'stanza dispatch failed');
+      }
     });
   }
 
@@ -3392,17 +3407,19 @@ export class WaClient extends EventEmitter {
       (isMe ? meRecipients : otherRecipients).push(dJid);
     }
 
-    // usync does not enumerate own-account devices, so a self-chat device
-    // query can return the bare account node without the primary phone.
-    // Address device :0 explicitly — same targeting peer messages use.
+    // usync does not enumerate own-account devices, so the own-device query
+    // above typically returns the bare account node without the primary
+    // phone. Address device :0 explicitly on EVERY send — it carries the
+    // deviceSentMessage copy that makes CRM sends appear in the agent's own
+    // WhatsApp app. Without it the stanza syncs only to companions (us) and
+    // the primary never renders the message (2026-12-08: "الرسايل مش موجوده
+    // على الواتس العادى" on a LID-migrated session).
     const destUser = jidDecode(destinationJid)?.user;
     const isSelfChat = !!destUser && (destUser === meUser || destUser === meLidUser);
-    if (isSelfChat) {
-      const selfPrimary = meLidUser
-        ? jidEncode(meLidUser, 'lid', 0)
-        : jidEncode(meUser, 's.whatsapp.net', 0);
-      if (!meRecipients.includes(selfPrimary)) meRecipients.push(selfPrimary);
-    }
+    const selfPrimary = meLidUser
+      ? jidEncode(meLidUser, 'lid', 0)
+      : jidEncode(meUser, 's.whatsapp.net', 0);
+    if (!meRecipients.includes(selfPrimary)) meRecipients.push(selfPrimary);
 
     const allRecipients = [...meRecipients, ...otherRecipients];
     if (!allRecipients.length) {
@@ -3653,6 +3670,15 @@ export class WaClient extends EventEmitter {
         for (const d of await this.getDeviceList([q])) deviceJids.add(d);
       } catch { /* own-device enumeration is best-effort */ }
     }
+    // usync never returns the primary phone for own-account queries — add
+    // device :0 explicitly (correct address form for the group's mode) so
+    // the SKDM copy reaches it and group sends render on the agent's own
+    // WhatsApp app like every other linked-device send.
+    deviceJids.add(
+      wantLid && meLidUser
+        ? jidEncode(meLidUser, 'lid', 0)
+        : jidEncode(jidDecode(meId)!.user, 's.whatsapp.net', 0),
+    );
     // One address form per stanza: LID-addressed groups only accept @lid
     // `to` jids — mixing PN forms gets nodes silently dropped.
     for (const d of [...deviceJids]) {
