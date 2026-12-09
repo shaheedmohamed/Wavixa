@@ -5,6 +5,7 @@ namespace App\Modules\MetaTest\Controllers;
 use App\Http\Controllers\Controller;
 use App\Modules\MetaTest\Models\MetaTestMessage;
 use App\Modules\MetaTest\Models\MetaTestOrderConfirmation;
+use App\Modules\MetaTest\Models\MetaTestPhoneNumber;
 use App\Modules\MetaTest\Models\SellerBotCoachMessage;
 use App\Modules\MetaTest\Models\SellerBotConversation;
 use App\Modules\MetaTest\Models\SellerBotKnowledge;
@@ -55,10 +56,26 @@ class MetaTestSellerBotController extends Controller
                 ->where('status', 'pending')->count(),
         ];
 
+        // Registered Meta numbers this user can bind the bot to — the webhook
+        // resolves incoming messages to meta_test_phone_numbers.id, and
+        // dispatchSellerBot only fires when it equals settings.phone_number_id.
+        $phoneNumbers = MetaTestPhoneNumber::where('user_id', $userId)
+            ->orderByDesc('is_active')
+            ->orderBy('phone_number')
+            ->get(['id', 'phone_number', 'display_name', 'is_active', 'meta_phone_number_id'])
+            ->map(fn ($p) => [
+                'id' => $p->id,
+                'phone_number' => $p->phone_number,
+                'display_name' => $p->display_name,
+                'is_active' => (bool) $p->is_active,
+                'meta_phone_number_id' => $p->meta_phone_number_id,
+            ]);
+
         return response()->json([
             'success' => true,
             'data' => [
                 'settings' => $settings ? $this->serializeSettings($settings) : null,
+                'phone_numbers' => $phoneNumbers,
                 'stats' => $stats,
             ],
         ]);
@@ -78,6 +95,13 @@ class MetaTestSellerBotController extends Controller
 
         $data = $request->validate([
             'is_enabled' => 'sometimes|boolean',
+            'phone_number_id' => [
+                'sometimes',
+                'nullable',
+                'integer',
+                \Illuminate\Validation\Rule::exists('meta_test_phone_numbers', 'id')
+                    ->where('user_id', $userId),
+            ],
             'ai_model' => 'sometimes|nullable|string|max:120',
             'persona' => 'sometimes|nullable|string|max:2000',
             'human_pause_minutes' => 'sometimes|integer|min:1|max:1440',
@@ -104,9 +128,19 @@ class MetaTestSellerBotController extends Controller
 
     private function serializeSettings(SellerBotSetting $s): array
     {
+        $phone = $s->phone_number_id
+            ? MetaTestPhoneNumber::select('id', 'phone_number', 'display_name', 'is_active')->find($s->phone_number_id)
+            : null;
+
         return [
             'id' => $s->id,
             'phone_number_id' => $s->phone_number_id,
+            'phone' => $phone ? [
+                'id' => $phone->id,
+                'phone_number' => $phone->phone_number,
+                'display_name' => $phone->display_name,
+                'is_active' => (bool) $phone->is_active,
+            ] : null,
             'is_enabled' => (bool) $s->is_enabled,
             'ai_model' => $s->ai_model,
             'persona' => $s->persona,

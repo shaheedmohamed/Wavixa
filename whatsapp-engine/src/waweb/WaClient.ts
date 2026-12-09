@@ -1037,11 +1037,24 @@ export class WaClient extends EventEmitter {
     const msgId = node.attrs.id;
     if (!msgId) return;
 
-    // The requesting device shows up under `participant` (groups/peer), and
-    // own-device retries carry it under `recipient` — fall back to `from`.
+    // Requester resolution:
+    //  - `participant` names the requesting member device on group retries.
+    //  - Our own phone's retry for a deviceSentMessage copy arrives with
+    //    `from` = OUR account (bare @lid = primary :0) and `recipient` =
+    //    the ORIGINAL destination (the customer) — NOT the requester.
+    //    Taking `recipient` there resends the message to the customer
+    //    instead of healing the phone's copy, and — worse — would store
+    //    the phone's <keys> bundle under the customer's session address.
+    //    When `from` is our own account the requester is `from` (:0).
+    //  - Otherwise `recipient` (own-device legacy shape) then `from`.
+    const fromDecodedSelf = jidDecode((node.attrs.from || '') as string);
+    const meUserSelf = jidDecode(this.creds.me?.id || '')?.user;
+    const meLidUserSelf = jidDecode(this.creds.me?.lid || '')?.user;
+    const fromIsSelf =
+      !!fromDecodedSelf &&
+      (fromDecodedSelf.user === meUserSelf || fromDecodedSelf.user === meLidUserSelf);
     const rawRequester = (node.attrs.participant ||
-      node.attrs.recipient ||
-      node.attrs.from ||
+      (fromIsSelf ? node.attrs.from : node.attrs.recipient || node.attrs.from) ||
       '') as string;
     const decoded = jidDecode(rawRequester);
     if (!decoded) return;

@@ -560,6 +560,21 @@ retry receipts flooding in with "unknown/expired message":
 4. `sendWAMessage` now attaches `device-identity` on every enc stanza
    (not only pkmsg) — recipient apps re-verify our ADV identity faster.
 
+5. **Own-phone retry `recipient` ≠ requester (2026-12-08).** A retry
+   receipt for a `deviceSentMessage` copy arrives `from`=our own account
+   (bare `@lid` = primary `:0`) with `recipient`=the ORIGINAL destination
+   (the customer). `handleRetryReceipt` used to take `recipient` first →
+   resent the message to the CUSTOMER (not the phone) AND ran
+   `initOutgoing` storing the phone's `<keys>` bundle under the customer's
+   session address — poisoning subsequent sends to that customer.
+   Own-phone "Waiting" bubbles therefore NEVER healed and customers got
+   transient undecryptable resends. Fix: `participant` first (groups),
+   then — when `from` is our own account (`me.id`/`me.lid` user) — `from`
+   is the requester (device `:0`); `recipient` is only a fallback for
+   non-self `from`. Also note own-device fan-out now injects `:0`
+   explicitly (`meRecipients`/`deviceJids` — usync never enumerates own
+   devices) so copies reach the primary phone in the first place.
+
 ### Dead session → zombie job flood (2026-12-06)
 
 When a `whatsapp_sessions` row sits `disconnected`, its queued

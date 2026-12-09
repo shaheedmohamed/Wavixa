@@ -9,6 +9,11 @@
             class="text-[11px] font-bold px-2.5 py-1 rounded-full"
             :class="settings?.is_enabled ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-gray-100 text-gray-500 border border-gray-200'"
           >{{ settings?.is_enabled ? 'شغال' : 'متوقف' }}</span>
+          <span
+            v-if="settings?.phone"
+            class="text-[11px] font-bold px-2.5 py-1 rounded-full bg-indigo-50 text-indigo-600 border border-indigo-200"
+            dir="ltr"
+          >📱 {{ settings.phone.display_name || settings.phone.phone_number }}</span>
         </h3>
         <p class="text-gray-500 text-xs mt-1">إعدادات البوت، المحادثات، الأوردرات، الكتالوج والمعرفة — كل مكونات النظام</p>
       </div>
@@ -48,6 +53,15 @@
       <div v-if="settings" class="bg-gray-50 rounded-xl border border-gray-100 p-5 space-y-4">
         <h4 class="text-sm font-bold text-gray-800">⚙️ الإعدادات</h4>
         <div class="grid md:grid-cols-2 gap-4">
+          <label class="block md:col-span-2">
+            <span class="text-[11px] font-bold text-gray-500 block mb-1">رقم الواتساب اللي البوت يشتغل عليه (من المسجّلين في ميتا)</span>
+            <select v-model="settingsForm.phone_number_id" class="w-full rounded-lg border-gray-200 text-sm">
+              <option :value="null">— غير محدد (البوت مش هيرد على أي رقم) —</option>
+              <option v-for="p in phoneNumbers" :key="p.id" :value="p.id">
+                {{ p.display_name ? p.display_name + ' — ' : '' }}{{ p.phone_number }}{{ p.is_active ? '' : ' (غير مفعّل)' }}
+              </option>
+            </select>
+          </label>
           <label class="block">
             <span class="text-[11px] font-bold text-gray-500 block mb-1">موديل الذكاء الاصطناعي</span>
             <select v-model="settingsForm.ai_model" class="w-full rounded-lg border-gray-200 text-sm" dir="ltr">
@@ -385,6 +399,7 @@ const tabs = [
 ];
 
 const settings = ref(null);
+const phoneNumbers = ref([]);
 const stats = ref({});
 const settingsForm = ref({});
 const guardPhonesText = ref('');
@@ -455,6 +470,7 @@ const logEventClass = (e) => ({
 const loadOverview = async () => {
   const res = await metaTest.sellerBotOverview();
   settings.value = res.data?.settings || null;
+  phoneNumbers.value = res.data?.phone_numbers || [];
   stats.value = res.data?.stats || {};
   if (settings.value) {
     settingsForm.value = { ...settings.value };
