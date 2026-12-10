@@ -607,15 +607,16 @@ had already given up). Permanent mechanism, two parts:
   peer's lid/pn forms and deletes their `SignalStore` session records
   (`signalStore.deleteSessionFor`), so the next send fetches a fresh
   prekey bundle via `iq encrypt` and rebuilds the session cleanly.
-- **CRM** `whatsapp:heal-stuck-sends` (routes/console.php, every 15 min,
-  `HealStuckWhatsAppSends.php`): picks `outgoing`+`sent` rows older than
-  `--age` (default 20min) on connected sessions, one per conv, calls
+- **CRM** `whatsapp:heal-stuck-sends --minutes=5` (routes/console.php,
+  every minute, `HealStuckWhatsAppSends.php`): picks `outgoing`+`sent`
+  rows older than `--minutes` on connected sessions, one per conv, calls
   `/peer/reset`, then redispatches `SendWhatsAppMessageJob` as a NEW row
   whose `payload.healed_from` = original id and `heal_attempts`
   increments (max 2, then the row is left for `--max-age`). Stale sweep:
   `sent` rows older than `--max-age` (default 24h) get stamped `failed`
   — first run marked 361 genuine never-delivered rows. `--dry-run`
-  prints the heal list without dispatching.
+  prints the heal list without dispatching. A stuck send now heals
+  within ~6 min; peer-initiated retry receipts still heal in seconds.
 
 First live pass (7 convs): one reached `delivered` within a minute —
 proof the peer-session reset reopens delivery. One failed fast
