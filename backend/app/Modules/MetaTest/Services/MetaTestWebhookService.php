@@ -325,8 +325,16 @@ class MetaTestWebhookService
                 return;
             }
 
+            // Owner app echoes (from == our own number) skip the debounce —
+            // «..»/«...» stealth markers must land instantly; 8s of delay
+            // lets in-flight bot replies escape after the pause command.
+            $session = $message->phoneNumber;
+            $ownDigits = $session ? preg_replace('/\D/', '', (string) $session->phone_number) : '';
+            $isOwnerEcho = $ownDigits !== ''
+                && preg_replace('/\D/', '', (string) $message->from_phone) === $ownDigits;
+
             \App\Jobs\ProcessSellerBotMessageJob::dispatch($message->id)
-                ->delay(now()->addSeconds(8));
+                ->delay($isOwnerEcho ? null : now()->addSeconds(8));
         } catch (\Throwable $e) {
             Log::debug('MetaTestWebhookService: seller bot dispatch failed: ' . $e->getMessage());
         }
