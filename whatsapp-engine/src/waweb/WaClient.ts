@@ -3203,6 +3203,68 @@ export class WaClient extends EventEmitter {
     }
   }
 
+  /**
+   * Drop every pairwise session record toward a peer account. A diverged
+   * outbound session produces stanzas the peer can't decrypt while it stays
+   * silent (offline, chat never opened — no retry receipt ever arrives), so
+   * the CRM rows sit on "sent" forever. Deleting our records forces the next
+   * send to initOutgoing against the peer's CURRENT published bundle — a
+   * fresh pkmsg the peer always builds a working session from. Called by the
+   * Laravel stuck-send watchdog via POST /internal/sessions/:id/peer/reset.
+   */
+  public async resetPeerSessions(jid: string): Promise<{ removed: string[] }> {
+    const dest = jid.includes('@')
+      ? jid
+      : jidEncode(jid.replace(/\D/g, ''), 's.whatsapp.net');
+    if (dest.endsWith('@g.us') || dest.endsWith('@broadcast')) {
+      return { removed: [] };
+    }
+    const destUser = jidDecode(dest)?.user;
+    const meUser = jidDecode(this.creds.me?.id || '')?.user;
+    const meLidUser = jidDecode(this.creds.me?.lid || '')?.user;
+    if (destUser && (destUser === meUser || destUser === meLidUser)) {
+      // Own-device lanes are reset deliberately, not through the watchdog.
+      return { removed: [] };
+    }
+    const queries = new Set<string>([dest]);
+    const cached = this.lidToPnCache.get(dest);
+    if (cached) queries.add(cached);
+    try {
+      const mapped = await this.resolveLidUsers([dest], 8_000).catch(
+        () => new Map<string, string>(),
+      );
+      for (const v of mapped.values()) queries.add(v);
+    } catch {
+      // The lid usync protocol can die mid-flight — device enumeration on
+      // the dest + the user-part scan below still cover the records.
+    }
+    const users = new Set<string>();
+    if (destUser) users.add(destUser);
+    for (const q of queries) {
+      try {
+        for (const d of await this.getDeviceList([q])) {
+          const dd = jidDecode(d);
+          if (dd?.user) users.add(dd.user);
+        }
+      } catch {
+        // One identity form failing must not abort the reset — session keys
+        // for the other form are still matched by the user-part scan.
+      }
+    }
+    // Session keys also cover bare account jids and stale device ids a
+    // current device-list may no longer return — match on user part so no
+    // record toward the peer survives.
+    const removed: string[] = [];
+    for (const addr of this.signalStore.sessionAddresses()) {
+      const da = jidDecode(addr);
+      if (da?.user && users.has(da.user) && this.signalStore.deleteSession(addr)) {
+        removed.push(addr);
+      }
+    }
+    logger.info({ dest, removed }, 'peer sessions reset');
+    return { removed };
+  }
+
   /** Ensure signal sessions exist for the given device jids. */
   private async assertSessions(jids: string[]): Promise<void> {
     const missing = jids.filter((j) => !this.signalStore.hasSession(j));

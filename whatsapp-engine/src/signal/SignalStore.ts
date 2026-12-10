@@ -137,4 +137,19 @@ export class SignalStore {
     const rec = this.sessions.get(addr);
     return !!rec && rec.haveOpenSession();
   }
+
+  /** Drop one pairwise session — the next send re-inits via initOutgoing. */
+  public deleteSession(addr: string): boolean {
+    const existed = this.sessions.delete(addr);
+    if (this.creds.signalSessions && addr in this.creds.signalSessions) {
+      delete this.creds.signalSessions[addr];
+    }
+    if (existed) this.onPersist();
+    return existed;
+  }
+
+  /** All held session addresses — lets peer-reset scans match by user part. */
+  public sessionAddresses(): string[] {
+    return [...this.sessions.keys()];
+  }
 }

@@ -166,12 +166,38 @@ The Trendat sales bot lives in `app/Modules/MetaTest/` — same logic as
   `value.message_echoes` — NOT `value.messages` (`processEvent` merges both
   keys into `storeIncomingMessage`; without the merge every echo is
   silently dropped, burned once on 2026-12-07).
-- **Owner dot markers** (2026-12-07): inside a normal message typed from the
-  WhatsApp Business app, `..` at the START silences the bot in that chat
-  indefinitely (`paused_by=owner`, customer resume-words can't override) and
-  `...` at the END resumes it. Evaluated in `handleOwnerEcho` BEFORE word
-  commands — start-marker wins, so bare «…» counts as pause. API/UI sends
-  don't echo — dots only work from the phone app.
+- **Owner dot markers** (relaxed 2026-12-09): inside a normal message typed
+  from the WhatsApp Business app, `..` silences the bot in that chat
+  indefinitely (`paused_by=owner`, customer resume-words can't override)
+  and `...` resumes it. `isDotPauseText`: pause when the text STARTS with
+  `..`, is exactly `..`, or ENDS in exactly 2 dots («تمام يا فندم ..» —
+  the owner's natural usage, added after he tagged a normal message and
+  nothing happened); `isDotResumeText`: whole message is 3+ dots, or it
+  ends in `...`. A bare `...` is RESUME — the old start-wins rule made it
+  re-pause (burned 2026-12-09, owner thought resume was broken). Leading
+  marker still beats trailing («..كلام...» = pause). Echo jobs dispatch
+  with NO debounce in `dispatchSellerBot` — the 8s delay let in-flight
+  replies escape after a pause. API/UI sends don't echo — dots only work
+  from the phone app.
+- **Handoff promise is real now** (2026-12-09): `handoff_needed` in the AI
+  result → `notifyHandoffNeeded` logs + pauses the bot for
+  `human_pause_minutes` (not owner-locked) so «خدمة العملاء هتكلمك» isn't
+  contradicted by another bot reply, pushes (ExpoPush is a no-op here) AND
+  WhatsApps the human on duty via `notifyOwnerOnWhatsApp`. Target =
+  `seller_bot_settings.owner_notify_phone` (new column — ops line
+  201094185440), fallback `guard_exempt_phones[0]`. The 24h window is
+  per-number: the ops line only ever messages phone 65, so the helper
+  tries the conversation's phone FIRST then every other active
+  `meta_test_phone_numbers` row for that user and sends from whichever
+  has a window (`handoff_notify_skipped` log when none do — was silently
+  dead when it tried phone 66 alone). The notify number is also STAFF:
+  `SellerBotService::isStaffNotifyPhone` (suffix-matched like the exempt
+  list) makes `ProcessSellerBotMessageJob` return before any AI turn when
+  it texts the store — it receives pings only, never bot replies
+  (2026-12-09, owner request). 15-min cache cooldown. Prompt rule
+  10: anything not in knowledge/catalog/context, any uncertainty, or an
+  explicit ask for a human → «المعلومة دي مش متاحة عندي — خدمة العملاء
+  هتتكلم معاك» + `handoff_needed` + `mode=out_of_scope`; never improvise.
 - **24h free-window guard**: `SellerBotService::within24hWindow` checks the
   peer's last incoming row (<23h) before every send — outside it sends are
   suppressed (`window_closed` log). Bot NEVER sends paid templates.
@@ -190,16 +216,18 @@ The Trendat sales bot lives in `app/Modules/MetaTest/` — same logic as
   both Wavixa+CRM — filling it is the permanent free fix (Google AI Studio).
   2026-12-07 PM — credits were still zero → EVERY turn errored → total silence
   (34 `error` log rows/day). Fixes shipped:
-  - `callAI` now chains SEVEN `:free` candidates (nemotron-3-ultra-550b,
-    gemma-4-31b/26b, particle-1, nemotron-3.5-super-vl + 3.5-lightning,
-    nemotron-3-nano) — the classic `:free` slugs (llama-3.3-70b, deepseek,
-    qwen3, gpt-oss, mistral, kimi, glm) all answer "unavailable for free" on
-    a <$10-lifetime key. `:free` calls get `max_tokens ≥ 4000` — reasoning
-    models burn ~1k tokens thinking and a 1000 cap came back EMPTY (the old
-    lightning-only fallback's "OpenRouter returned an empty reply").
-  - Key is `is_free_tier:false` with **50 free-model requests/day** — a real
-    busy day (~40 turns) roughly fits but there is NO headroom; adding
-    credits (≥$10 → 1000 free/day) or a GEMINI_API_KEY is still the real fix.
+  - `callAI` tries `:free` candidates FIRST (owner topped up 2026-12-08 →
+    new key `sk-or-v1-ec23…` with **1000 free-model requests/day**): ultra-550b
+    → gemma-4-31b → gemma-4-26b, then the cheap paid fallbacks (settings
+    `ai_model` deepseek-v3 → env default → gemini-3.8-flash → gpt-4.1-mini),
+    then the weaker free models (particle-1, super-vl, lightning, nano) as a
+    last-resort net. The classic `:free` slugs (llama-3.3-70b, deepseek,
+    qwen3, gpt-oss, mistral, kimi, glm) all answer "unavailable for free".
+    `:free` calls get `max_tokens ≥ 4000` — reasoning models burn ~1k tokens
+    thinking and a 1000 cap came back EMPTY (the old lightning-only
+    fallback's "OpenRouter returned an empty reply").
+  - The old shared key `sk-or-v1-ec10…` is dead (zero credits) — replaced in
+    BOTH `.env`s; ai-trading-council uses its own `sk-or-v1-2c9b…` key.
   - Anti-loop caps raised 25→200 replies/chat-hour and 200→2000/account-hour
     (owner request — Cloud API has no unofficial-ban risk; caps are now a
     runaway-loop backstop, not a throttle).
@@ -218,8 +246,28 @@ The Trendat sales bot lives in `app/Modules/MetaTest/` — same logic as
   consolidated «شحن وتوصيل شامل» number + a combined multi-product line —
   itemized shipping read to customers as duplicated («ليه الشحن مكرر»).
 - **Catalog**: `seller-bot:sync-catalog` scheduled every 15 min in
-  `routes/console.php`; live settings row id=1 (user 164, phone id 65,
-  +20 10 98503107 سوق لايف), knowledge + 31 products migrated from CRM.
+  `routes/console.php`; live settings row id=1 (user 164) was **re-pointed
+  to phone id 66 (+20 11 16422782 suqlive) on 2026-12-09** — the OLD store
+  number onboarded to Cloud API 12-08 19:23. phone 65 (98503107) has no
+  settings → customers on it get silence. Check `phone_number_id` on the
+  message row vs `seller_bot_settings.phone_number_id` when "the bot
+  ignores a chat" — a number with no settings dispatches NOTHING (no log).
+- **Anti-hallucination guard (2026-12-09).** Burned: with zero products in
+  focus the model still pitched «أقراص غسالة الأطباق 5973» out of the
+  reference index and even persisted `focused_product_ids` into memory.
+  Now: (a) empty-focus `$productsText` carries an explicit
+  لا-منتج-ممنوع clause; (b) `textHasCatalogSignal` checks the customer's
+  own text for any catalog-name token — when there's no signal AND the
+  result names a product (ids, items, order_ready, or ≥60% of a product
+  name in the reply text) → strip ids/items/order_ready, ONE corrective
+  `generate` retry with empty focus + a stern systemNote, else a
+  product-free fallback reply; event `hallucination_guard` is logged.
+- **Date grounding + no delivery promises (2026-12-09).** `todayNote()`
+  injects weekday+date+time (الأحد-indexed) so relative-day talk is
+  anchored — the bot literally said «النهاردة (الأحد)» on a Wednesday.
+  Prompt rule 9 bans specific delivery-day promises/schedules — knowledge
+  has shipping FEES only, no SLA; real delivery-time policy must be added
+  as a `policy` knowledge row once the owner states it.
 - **Push**: `ExpoPushService` doesn't exist here — `pushToOwner` no-ops.
 - The CRM-side bot for the OLD number (session 26 / 201116422782) stays
   `is_enabled=0` — different number, no double-reply risk.
@@ -523,6 +571,57 @@ Two more silent-drop mechanisms found chasing "رسايل الموظفين مش 
 Decrypt-side edge still open: repeated `skmsg iteration N already
 consumed` on incoming group messages (ratchet bookkeeping when the same
 author key-id is re-distributed) — logged, not yet fixed.
+
+### jidEncode `device=0` falsy — own-phone copy never sent (2026-12-09, THE recurring root cause)
+
+`jidEncode` rendered the device segment with `device ? ':'+device : ''` —
+device **0 is falsy**, so `:0` was NEVER appended. Every call site that
+explicitly passed `0` to address the account's primary phone got the BARE
+account JID instead:
+
+- `sendWAMessage` `selfPrimary` produced `215998300987565@lid` instead of
+  `215998300987565:0@lid` — the bare node was already in `meRecipients`
+  → the `:0` push was skipped → **the deviceSentMessage copy never
+  reached the owner's primary phone** = "رديت من الـ CRM ومش ظاهر على
+  الواتساب إني بعت" recurring since Nov. Companions still got copies;
+  the phone that owns the number never did.
+- `sendGroupMessage`'s explicit `:0` SKDM device (3754) same no-op →
+  group sends didn't render on the agent's own phone either.
+- Peer-messages path (3909) and the retry-receipt `requesterJid`
+  (`decoded.device ?? 0`, 1061) likewise silently lost the `:0`.
+
+Fix: `device !== undefined && device !== null` (upstream Baileys
+semantics — bare JID when no device arg, `:N` incl. `:0` when given).
+`agent` keeps the falsy check (agent 0 is the default and must NOT
+render). Call sites without a device arg are unchanged.
+
+### Stuck-`sent` watchdog: `whatsapp:heal-stuck-sends` + engine `/peer/reset` (2026-12-09)
+
+Rows parked on `sent` mean the peer never ACKed delivery — usually a
+diverged pairwise session whose retry receipts the silent side never
+issues (phone offline, or our own-phone-issued messages where the peer
+had already given up). Permanent mechanism, two parts:
+
+- **Engine** `POST /internal/sessions/:id/peer/reset {jid}`
+  (`routes.ts` ~1375) → `WaClient.resetPeerSessions(jid)` resolves the
+  peer's lid/pn forms and deletes their `SignalStore` session records
+  (`signalStore.deleteSessionFor`), so the next send fetches a fresh
+  prekey bundle via `iq encrypt` and rebuilds the session cleanly.
+- **CRM** `whatsapp:heal-stuck-sends` (routes/console.php, every 15 min,
+  `HealStuckWhatsAppSends.php`): picks `outgoing`+`sent` rows older than
+  `--age` (default 20min) on connected sessions, one per conv, calls
+  `/peer/reset`, then redispatches `SendWhatsAppMessageJob` as a NEW row
+  whose `payload.healed_from` = original id and `heal_attempts`
+  increments (max 2, then the row is left for `--max-age`). Stale sweep:
+  `sent` rows older than `--max-age` (default 24h) get stamped `failed`
+  — first run marked 361 genuine never-delivered rows. `--dry-run`
+  prints the heal list without dispatching.
+
+First live pass (7 convs): one reached `delivered` within a minute —
+proof the peer-session reset reopens delivery. One failed fast
+(`الرقم غير مسجل على واتساب` — genuine dead number, now correctly
+labeled instead of sitting on `sent` forever). The rest re-stuck on
+`sent` get re-healed automatically next pass.
 
 ### "Waiting for this message" on recipients — stale server prekey pool (2026-12-06)
 

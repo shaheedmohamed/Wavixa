@@ -46,7 +46,7 @@ export const jidEncode = (
   device?: number,
   agent?: number,
 ): string => {
-  return `${user || ''}${agent ? `_${agent}` : ''}${device ? `:${device}` : ''}@${server}`;
+  return `${user || ''}${agent ? `_${agent}` : ''}${device !== undefined && device !== null ? `:${device}` : ''}@${server}`;
 };
 
 export const jidDecode = (jid: string | undefined): FullJid | undefined => {

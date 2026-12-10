@@ -1383,6 +1383,40 @@ export function createRoutes(deps: RouteDependencies): express.Router {
     }
   });
 
+  /**
+   * Drop all pairwise session records toward a peer — the CRM's
+   * whatsapp:heal-stuck-sends watchdog calls this before resending a row
+   * stuck on "sent": a diverged session keeps producing undecryptable
+   * stanzas while a silent peer (offline / chat never opened) never issues
+   * a retry receipt, so nothing self-heals without a fresh initOutgoing.
+   */
+  router.post('/internal/sessions/:id/peer/reset', async (req: Request, res: Response) => {
+    const sessionId = req.params.id!;
+    const session = activeSessions.get(sessionId);
+    const sessionState = session?.getState();
+    if (!session || (sessionState !== 'READY' && sessionState !== 'CONNECTED')) {
+      res.status(409).json({
+        success: false,
+        message: `Session is not connected (state: ${sessionState || 'missing'})`,
+      });
+      return;
+    }
+    const jid = String(req.body.jid || req.body.to || '');
+    if (!jid) {
+      res.status(400).json({ success: false, message: 'jid is required' });
+      return;
+    }
+    try {
+      const result = await session.getClient()!.resetPeerSessions(jid);
+      res.json({ success: true, ...result });
+    } catch (err) {
+      res.status(500).json({
+        success: false,
+        message: err instanceof Error ? err.message : 'peer reset failed',
+      });
+    }
+  });
+
   // Group metadata — subject, owner and the live participant list with
   // admin flags (w:g2 info query). Used by the CRM group-info panel and the
   // members export.
