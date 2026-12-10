@@ -157,9 +157,16 @@ The Trendat sales bot lives in `app/Modules/MetaTest/` — same logic as
   incoming `MetaTestMessage` and queues `ProcessSellerBotMessageJob` delayed 8s
   (burst-batching merges rapid fragments via `last_incoming_id` cursor).
   `wavixa-queue.service` MUST be restarted after code changes.
-- **Coexistence echo**: messages the owner sends from the WhatsApp Business
-  app arrive with `from` == own number — the job routes them to
-  `handleOwnerEcho` (stop/resume scan on the `to` peer, never a reply).
+- **Coexistence echo → auto-pause (2026-12-10)**: messages the owner sends
+  from the WhatsApp Business app arrive with `from` == own number — the
+  job routes them to `handleOwnerEcho` (acts on the `to` peer, never a
+  reply). ANY owner text pauses the bot for `human_pause_minutes`, each
+  echo re-extending — a human typing means a human owns the chat (ported
+  from CRM's `pauseSellerBotForHumanReply`; owner kept fighting
+  bot-replies mid-conversation when only dots/commands worked). The pause
+  never SHORTENS a longer hold («..» 10y / handoff), and the conv row is
+  `firstOrCreate`d so a pre-first-turn pause still sticks. Dot markers +
+  resume words still work inside it — see next bullet.
   Requires the app's `smb_message_echoes` webhook field (subscribed
   2026-12-07 via `POST /{app}/subscriptions` alongside `messages`,
   `account_update`, `message_template_status_update`). Echoes arrive under

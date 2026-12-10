@@ -230,8 +230,11 @@ class ProcessSellerBotMessageJob implements ShouldQueue
 
     /**
      * Coexistence app echo — the owner texted a customer from the WhatsApp
-     * Business app. Scan for explicit stop/resume commands on the REAL peer
-     * (message `to`) and update that thread's pause state. Never reply.
+     * Business app. ANY owner text auto-pauses the bot in that chat (a
+     * human typing means a human owns it), re-extending the window on
+     * every message — same semantics as the CRM's
+     * pauseSellerBotForHumanReply. «..» still parks it indefinitely and
+     * «...»/resume-words wake it. Never replies to the echo itself.
      */
     private function handleOwnerEcho(int $phoneNumberId, SellerBotSetting $settings, MetaTestMessage $echo): void
     {
@@ -241,21 +244,29 @@ class ProcessSellerBotMessageJob implements ShouldQueue
             return;
         }
 
-        $state = SellerBotConversation::where('phone_number_id', $phoneNumberId)
-            ->where('contact_jid', $peerDigits)
-            ->first();
-        if (!$state) {
-            return;
-        }
+        // Create the row when missing — a pause typed before the bot's
+        // first turn must still stick, or the bot replies anyway.
+        $state = SellerBotConversation::firstOrCreate(
+            [
+                'phone_number_id' => $phoneNumberId,
+                'contact_jid' => $peerDigits,
+            ],
+            [
+                'user_id' => $settings->user_id,
+                'state' => SellerBotConversation::STATE_IDLE,
+                'contact_phone' => $peerDigits,
+                'collected' => [],
+                'memory' => [],
+            ]
+        );
 
         $body = (string) $echo->body;
+        $mem = is_array($state->memory) ? $state->memory : [];
 
-        // Stealth dot markers ride inside a normal owner message: «..» at
-        // the start = bot stays silent here until a later «...»-ending
-        // message resumes it. Indefinite — the human_pause window is for
-        // word commands only.
+        // Stealth markers / explicit commands first — they beat the
+        // generic auto-pause below. «..» = indefinite owner lock
+        // (customer resume-words can't override it).
         if (SellerBotService::isDotPauseText($body)) {
-            $mem = is_array($state->memory) ? $state->memory : [];
             $mem['paused_by'] = 'owner';
             $state->update([
                 'ai_disabled_until' => now()->addYears(10),
@@ -263,25 +274,27 @@ class ProcessSellerBotMessageJob implements ShouldQueue
             ]);
             return;
         }
-        if (SellerBotService::isDotResumeText($body)) {
-            $mem = is_array($state->memory) ? $state->memory : [];
+        if (SellerBotService::isDotResumeText($body) || SellerBotService::isBotResumeText($body)) {
             unset($mem['paused_by']);
             $state->update(['ai_disabled_until' => null, 'memory' => $mem]);
             return;
         }
 
-        if (SellerBotService::isBotResumeText($body)) {
-            $mem = is_array($state->memory) ? $state->memory : [];
-            unset($mem['paused_by']);
-            $state->update(['ai_disabled_until' => null, 'memory' => $mem]);
-        } elseif (SellerBotService::isBotStopText($body)) {
-            $mem = is_array($state->memory) ? $state->memory : [];
-            $mem['paused_by'] = 'owner';
-            $state->update([
-                'ai_disabled_until' => now()->addMinutes((int) ($settings->human_pause_minutes ?? 15)),
-                'memory' => $mem,
-            ]);
+        // Generic auto-pause: any other owner text (word-stops like «اسكت»
+        // land here too — same window now) pauses for human_pause_minutes,
+        // re-extending with each message. Never SHORTEN a longer pause
+        // already parked («..» 10y lock, a handoff hold, etc.).
+        $minutes = (int) ($settings->human_pause_minutes ?? 15);
+        if ($minutes <= 0) {
+            return;
         }
+        $until = now()->addMinutes($minutes);
+        $mem['paused_by'] = 'owner';
+        $update = ['memory' => $mem];
+        if (!$state->ai_disabled_until || $state->ai_disabled_until->lt($until)) {
+            $update['ai_disabled_until'] = $until;
+        }
+        $state->update($update);
     }
 
     /**
