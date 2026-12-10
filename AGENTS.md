@@ -568,6 +568,20 @@ Two more silent-drop mechanisms found chasing "رسايل الموظفين مش 
    location sends in `SendWhatsAppMessageJob` used `request(30)` — now
    `request(100)` like text/media.
 
+4. **usync poison in the DEVICES query too (2026-12-10).** The Dec-6
+   hardening only covered the `lid`/`username` protocols — `getDeviceList`
+   still sent ONE `<list>` of every member/jid in a single devices usync
+   with the default 60s `query` timeout. One unresolvable `<user>` node
+   → no iq reply → every send (1:1 AND group media/forward) stalled past
+   the CRM's 30s curl → "فشل — cURL error 28" on forwards. Fix mirrors
+   `resolveLidUsers`: `queryDeviceList(jids, timeoutMs)` chunks at 15
+   (15s), a timed-out chunk retries per-jid in parallel (10s), dead jids
+   sit in `deadDeviceJids` for 10min, and malformed/local-format users
+   (`^0`, non-digits) are filtered upfront. Worst-case cold-poison send
+   ≈25s — inside the CRM's new 60s `engineClient()` timeout (was 30s —
+   the second half of the same bug: sends killed mid-flight on the CRM
+   side while the engine was still going to succeed).
+
 Decrypt-side edge still open: repeated `skmsg iteration N already
 consumed` on incoming group messages (ratchet bookkeeping when the same
 author key-id is re-distributed) — logged, not yet fixed.
@@ -617,6 +631,13 @@ had already given up). Permanent mechanism, two parts:
   — first run marked 361 genuine never-delivered rows. `--dry-run`
   prints the heal list without dispatching. A stuck send now heals
   within ~6 min; peer-initiated retry receipts still heal in seconds.
+  **Backoff is per-attempt (2026-12-10):** required age =
+  `--minutes × 6^attempts` (5min → 30min). Do NOT flatten it — a resend
+  that still sits on `sent` after the session reset means the peer is
+  OFFLINE, and every queued copy lands at once when they reconnect
+  (customers got 3 identical messages: "الرسايل بتوصل اكتر من مره
+  لوحدها" — all three rows stamped `delivered` within the same second
+  when the peer came back).
 
 First live pass (7 convs): one reached `delivered` within a minute —
 proof the peer-session reset reopens delivery. One failed fast

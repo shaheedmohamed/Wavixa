@@ -3069,11 +3069,71 @@ export class WaClient extends EventEmitter {
   /** Short-lived device-list cache — a usync roundtrip per send adds ~300-800ms. */
   private deviceListCache = new Map<string, { devices: string[]; expires: number }>();
 
+  // Jids whose <user> node makes the server drop the whole usync iq with no
+  // reply (same poison class as resolveLidUsers, 2026-12-06) — a devices
+  // query has no protocol filter to guard it, so one stale member stalled
+  // EVERY send (1:1 AND group) for the full 60s query timeout while the
+  // CRM's 30s curl died first ("فشل — cURL error 28" on forwards,
+  // 2026-12-10). Dead jids are cached 10min so they pay one short timeout.
+  private deadDeviceJids = new Map<string, number>();
+
   private async getDeviceList(jids: string[]): Promise<string[]> {
     const key = jids.slice().sort().join(',');
     const cached = this.deviceListCache.get(key);
     if (cached && cached.expires > Date.now()) return cached.devices;
 
+    const now = Date.now();
+    const wanted = jids.filter((jid) => {
+      // Local-format / malformed user nodes are known poisons — the server
+      // silently drops the whole query (resolveLidUsers guards the same).
+      const user = jid.split('@')[0]?.split(':')[0] ?? '';
+      if (!/^\d+$/.test(user) || user.startsWith('0')) return false;
+      const dead = this.deadDeviceJids.get(jid);
+      return !dead || dead <= now;
+    });
+    if (!wanted.length) return [];
+
+    const deviceJids: string[] = [];
+    for (let i = 0; i < wanted.length; i += WaClient.DEVICE_LIST_CHUNK) {
+      const chunk = wanted.slice(i, i + WaClient.DEVICE_LIST_CHUNK);
+      try {
+        deviceJids.push(...(await this.queryDeviceList(chunk, WaClient.DEVICE_LIST_TIMEOUT_MS)));
+      } catch (e) {
+        if (!(e instanceof Error && e.message.includes('timed out'))) {
+          logger.warn({ err: e, jids: chunk }, 'device-list usync failed');
+          continue;
+        }
+        if (chunk.length === 1) {
+          this.deadDeviceJids.set(chunk[0]!, now + 10 * 60_000);
+          continue;
+        }
+        // Isolate the poison — per-jid queries in parallel; each dead jid
+        // pays ONE short timeout then gets skipped for 10 minutes.
+        const singles = await Promise.all(
+          chunk.map(async (jid) => {
+            try {
+              return await this.queryDeviceList([jid], WaClient.DEVICE_LIST_SINGLE_TIMEOUT_MS);
+            } catch (se) {
+              if (se instanceof Error && se.message.includes('timed out')) {
+                this.deadDeviceJids.set(jid, now + 10 * 60_000);
+                logger.warn({ jid }, 'usync devices poison jid isolated');
+              }
+              return [] as string[];
+            }
+          }),
+        );
+        for (const list of singles) deviceJids.push(...list);
+      }
+    }
+
+    if (deviceJids.length > 0) {
+      this.deviceListCache.set(key, { devices: deviceJids, expires: Date.now() + 5 * 60_000 });
+      if (this.deviceListCache.size > 500) this.deviceListCache.clear();
+    }
+    return deviceJids;
+  }
+
+  private async queryDeviceList(jids: string[], timeoutMs: number): Promise<string[]> {
     const result = await this.query({
       tag: 'iq',
       attrs: {
@@ -3105,7 +3165,7 @@ export class WaClient extends EventEmitter {
           ],
         },
       ],
-    });
+    }, timeoutMs);
 
     if (DEBUG_STANZAS) {
       logger.info({ usyncResult: JSON.stringify(result, (_k, v) => Buffer.isBuffer(v) || v instanceof Uint8Array ? `<b64:${Buffer.from(v).toString('base64').slice(0, 24)}>` : v) }, 'usync result');
@@ -3142,11 +3202,6 @@ export class WaClient extends EventEmitter {
           : (decoded.server as 's.whatsapp.net');
         deviceJids.push(jidEncode(decoded.user, server, device));
       }
-    }
-
-    if (deviceJids.length > 0) {
-      this.deviceListCache.set(key, { devices: deviceJids, expires: Date.now() + 5 * 60_000 });
-      if (this.deviceListCache.size > 500) this.deviceListCache.clear();
     }
     return deviceJids;
   }
@@ -4093,6 +4148,9 @@ export class WaClient extends EventEmitter {
   private static readonly TC_TOKEN_CACHE_MAX = 2000;
   private static readonly LID_RESOLVE_TIMEOUT_MS = 15_000;
   private static readonly LID_RESOLVE_CHUNK = 10;
+  private static readonly DEVICE_LIST_TIMEOUT_MS = 15_000;
+  private static readonly DEVICE_LIST_SINGLE_TIMEOUT_MS = 10_000;
+  private static readonly DEVICE_LIST_CHUNK = 15;
 
   /**
    * Presence updates: 'composing'/'paused' are per-chat chatstate stanzas,
