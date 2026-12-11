@@ -660,6 +660,19 @@ had already given up). Permanent mechanism, two parts:
   (customers got 3 identical messages: "الرسايل بتوصل اكتر من مره
   لوحدها" — all three rows stamped `delivered` within the same second
   when the peer came back).
+  **Resends reuse the SAME row (2026-12-11 twin-loop burn).** The heal
+  originally created a NEW row per resend — but the send queue's
+  anti-ban throttle can park a resend >10min, and `messageSent`'s echo
+  adoption only looked 10min back → the echo missed → twin insert →
+  twin sat `sent` → became the NEXT heal candidate → hourly duplicates
+  (59 twin message_id pairs in one day; conv 7320 got ~10 copies of
+  صباح النور all `delivered` in the same second). Now: the stuck row
+  itself is reset to `queued`+`message_id=NULL` and the job redispatched
+  on its id — the echo's adoption (which now also accepts in-flight
+  statuses pending/queued/processing/retrying regardless of row age in
+  `WhatsAppWebhookController::messageSent`) stamps the new stanza id on
+  the SAME bubble. Candidates also exclude rows whose same-message_id
+  sibling is already delivered/read (phantom twins are never resent).
 
 First live pass (7 convs): one reached `delivered` within a minute —
 proof the peer-session reset reopens delivery. One failed fast
