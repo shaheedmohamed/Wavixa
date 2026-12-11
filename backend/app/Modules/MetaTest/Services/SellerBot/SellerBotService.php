@@ -33,6 +33,15 @@ use Illuminate\Support\Facades\Log;
  */
 class SellerBotService
 {
+    /**
+     * Handoff pauses queued by notifyHandoffPause, keyed by conversation id.
+     * Applied by flushHandoffPause AFTER the turn's reply is sent — setting
+     * ai_disabled_until immediately made sendText suppress the very
+     * «خدمة العملاء هتكلمك» reply it announced (burned 2026-12-10: every
+     * handoff left the customer on silence).
+     */
+    private array $pendingHandoffPause = [];
+
     public function __construct(private SellerStoreClientFactory $stores)
     {
     }
@@ -211,6 +220,24 @@ class SellerBotService
             return;
         }
 
+        try {
+            $this->runIncomingTurn($settings, $session, $conversation, $incoming, $button);
+        } finally {
+            $this->flushHandoffPause($conversation);
+        }
+    }
+
+    /**
+     * The actual turn body — split out so handleIncoming can apply the
+     * handoff pause queued during the turn AFTER its reply is sent.
+     */
+    private function runIncomingTurn(
+        SellerBotSetting $settings,
+        MetaTestPhoneNumber $session,
+        SellerBotConversation $conversation,
+        MetaTestMessage $incoming,
+        ?array $button = null,
+    ): void {
         // Anti-loop governors — backstops only. On the official Cloud API the
         // ban risk that motivated the old 25/200 caps doesn't exist; these stay
         // high enough that real chats never hit them but a runaway loop still
@@ -491,7 +518,11 @@ class SellerBotService
                 $result['items'] = [];
                 $result['order_ready'] = false;
                 $result['total'] = 0;
-                $cleanReply = 'أهلاً يا فندم 🙏 تحت أمرك في أي وقت — لو بتسأل عن منتج معين ابعتلي اسمه أو وصفه وأنا أجيبلك كل تفاصيله وسعره فورًا.';
+                // Model went off-script twice — hand it to a human: the
+                // reply promises the handoff, notifyHandoffNeeded pings
+                // the ops line, and the queued pause lets them step in.
+                $result['handoff_needed'] = true;
+                $cleanReply = 'لحظة يا فندم 🙏 هحوّل استفسارك لخدمة العملاء ترد عليك بأدق التفاصيل في أقرب وقت.';
             }
             $this->log(
                 $settings,
@@ -741,15 +772,11 @@ class SellerBotService
     ): void {
         $this->log($settings, $conversation, $incoming, 'handoff_needed', mb_substr($summary, 0, 300));
 
-        // The reply just promised «خدمة العملاء هتكلمك» — pause the bot so
-        // a human can actually take over instead of the bot stepping back
-        // in. Not owner-locked: customer resume-words still clear it, and
-        // it expires on its own after human_pause_minutes.
-        if (!$conversation->ai_disabled_until || $conversation->ai_disabled_until->isPast()) {
-            $conversation->update([
-                'ai_disabled_until' => now()->addMinutes((int) ($settings->human_pause_minutes ?? 15)),
-            ]);
-        }
+        // The reply just promised «خدمة العملاء هتكلمك» — queue the pause,
+        // don't set it: applied by flushHandoffPause at the end of the turn
+        // so THIS reply isn't suppressed by its own handoff. Not
+        // owner-locked: customer resume-words still clear it afterwards.
+        $this->pendingHandoffPause[$conversation->id] = now()->addMinutes((int) ($settings->human_pause_minutes ?? 15));
 
         $cacheKey = 'sbot_handoff_push_' . $conversation->id;
         if (!Cache::add($cacheKey, 1, now()->addMinutes(15))) {
@@ -804,6 +831,25 @@ class SellerBotService
             );
         } catch (\Throwable $e) {
             Log::debug('SellerBot owner WA notify failed: ' . $e->getMessage());
+        }
+    }
+
+    /**
+     * Apply the handoff pause queued during this turn — runs in a finally
+     * from handleIncoming so it lands after every reply path (text, order
+     * card, fallback). Never shortens a longer pause that a parallel owner
+     * echo may have parked mid-turn («..» 10y wins).
+     */
+    private function flushHandoffPause(SellerBotConversation $conversation): void
+    {
+        $until = $this->pendingHandoffPause[$conversation->id] ?? null;
+        unset($this->pendingHandoffPause[$conversation->id]);
+        if (!$until) {
+            return;
+        }
+        $conversation->refresh();
+        if (!$conversation->ai_disabled_until || $conversation->ai_disabled_until->lt($until)) {
+            $conversation->update(['ai_disabled_until' => $until]);
         }
     }
 
@@ -1901,9 +1947,12 @@ class SellerBotService
                     ];
                 } else {
                     // Human agent or SuqLive automated notification — NEVER pass as bot assistant role!
+                    $isStoreTemplate = $m->message_type === 'template'
+                        && (bool) preg_match('/order|shipping|delivery|confirm/i', $rawText);
                     if ($idx >= max(0, $totalCount - 10)
                         && !preg_match('/(الطلب متمش|لم يتم|ماتممتش الدفع)/u', $rawText)
-                        && preg_match('/(my-orders\/|تم تأكيد طلبك|هيتم شحن أوردر|هل أؤكد لحضرتك الأوردر|هل اأكد لحضرتك الأوردر|مع حضرتك محمود)/u', $rawText)) {
+                        && ($isStoreTemplate
+                            || preg_match('/(my-orders\/|تم تأكيد طلبك|هيتم شحن أوردر|هل أؤكد لحضرتك الأوردر|هل اأكد لحضرتك الأوردر|مع حضرتك محمود)/u', $rawText))) {
                         $recentStoreFollowup = true;
                     }
                     $contextItems[] = [
@@ -1953,7 +2002,9 @@ class SellerBotService
         }
 
         if ($rawText !== '') {
-            if ($m->direction === 'outgoing' && $m->message_type === 'interactive') {
+            if ($m->message_type === 'template') {
+                $parts[] = $this->templateContextLabel($rawText);
+            } elseif ($m->direction === 'outgoing' && $m->message_type === 'interactive') {
                 $parts[] = "[بطاقة تأكيد طلب بأزرار]\n" . self::stripAiTag($rawText);
             } else {
                 $parts[] = $rawText;
@@ -1978,6 +2029,23 @@ class SellerBotService
         }
 
         return implode("\n", $parts);
+    }
+
+    /**
+     * Outgoing template rows store only the template NAME in `body`
+     * («order_update») — without a label the model sees a meaningless
+     * token and treats the customer's follow-up («هيوصل امتى») as a fresh
+     * chat instead of a question about the notified order (burned
+     * 2026-12-10).
+     */
+    private function templateContextLabel(string $templateName): string
+    {
+        $name = mb_strtolower($templateName);
+        return match (true) {
+            str_contains($name, 'order') => "[إشعار رسمي من المتجر — قالب «{$templateName}»: تم إرسال تحديث على حالة طلب العميل (تأكيد/تجهيز/شحن)]",
+            str_contains($name, 'otp') || str_contains($name, 'code') || str_contains($name, 'verif') => "[إشعار رسمي من المتجر — قالب «{$templateName}»: كود تحقق]",
+            default => "[إشعار رسمي من المتجر — قالب «{$templateName}»]",
+        };
     }
 
     private function isBotAuthoredMessage(MetaTestMessage $m): bool

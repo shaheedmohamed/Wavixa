@@ -187,21 +187,27 @@ The Trendat sales bot lives in `app/Modules/MetaTest/` — same logic as
   replies escape after a pause. API/UI sends don't echo — dots only work
   from the phone app.
 - **Handoff promise is real now** (2026-12-09): `handoff_needed` in the AI
-  result → `notifyHandoffNeeded` logs + pauses the bot for
-  `human_pause_minutes` (not owner-locked) so «خدمة العملاء هتكلمك» isn't
-  contradicted by another bot reply, pushes (ExpoPush is a no-op here) AND
-  WhatsApps the human on duty via `notifyOwnerOnWhatsApp`. Target =
-  `seller_bot_settings.owner_notify_phone` (new column — ops line
-  201094185440), fallback `guard_exempt_phones[0]`. The 24h window is
+  result → `notifyHandoffNeeded` logs + **queues** a `human_pause_minutes`
+  pause (`pendingHandoffPause` → `flushHandoffPause` in handleIncoming's
+  finally — the pause must land AFTER the turn's reply, else sendText
+  suppresses the very «خدمة العملاء هتكلمك» it announced: burned
+  2026-12-10, 28 handoffs = 28 suppressed replies). Pushes (ExpoPush is a
+  no-op here) AND WhatsApps the human on duty via `notifyOwnerOnWhatsApp`.
+  Target = `seller_bot_settings.owner_notify_phone` (new column — ops
+  line 201094185440), fallback `guard_exempt_phones[0]`. The 24h window is
   per-number: the ops line only ever messages phone 65, so the helper
   tries the conversation's phone FIRST then every other active
   `meta_test_phone_numbers` row for that user and sends from whichever
   has a window (`handoff_notify_skipped` log when none do — was silently
-  dead when it tried phone 66 alone). The notify number is also STAFF:
-  `SellerBotService::isStaffNotifyPhone` (suffix-matched like the exempt
-  list) makes `ProcessSellerBotMessageJob` return before any AI turn when
-  it texts the store — it receives pings only, never bot replies
-  (2026-12-09, owner request). 15-min cache cooldown. Prompt rule
+  dead when it tried phone 66 alone; **the ops line must ping a store
+  number daily or the window lapses** — 22 skips on 12-10). The notify
+  number is also STAFF: `SellerBotService::isStaffNotifyPhone`
+  (suffix-matched like the exempt list) makes `ProcessSellerBotMessageJob`
+  return before any AI turn when it texts the store — it receives pings
+  only, never bot replies (2026-12-09, owner request). 15-min cache
+  cooldown. Guard-fired handoffs: when the anti-hallucination guard burns
+  its retry too, it now sets `handoff_needed` — a model that went
+  off-script twice is "تايه" by definition. Prompt rule
   10: anything not in knowledge/catalog/context, any uncertainty, or an
   explicit ask for a human → «المعلومة دي مش متاحة عندي — خدمة العملاء
   هتتكلم معاك» + `handoff_needed` + `mode=out_of_scope`; never improvise.
@@ -269,6 +275,15 @@ The Trendat sales bot lives in `app/Modules/MetaTest/` — same logic as
   name in the reply text) → strip ids/items/order_ready, ONE corrective
   `generate` retry with empty focus + a stern systemNote, else a
   product-free fallback reply; event `hallucination_guard` is logged.
+- **Template rows were invisible context (2026-12-10).** Store
+  notifications send Meta TEMPLATES — `meta_test_messages.body` holds only
+  the template name (`order_update`), so the model couldn't connect
+  «هيوصل امتى» to the order-update it just sent → answered a greeting.
+  `formatMessageForContext` now maps template names via
+  `templateContextLabel` («order*» → official order-status notice) and
+  `buildConversationContext`'s `recentStoreFollowup` also fires on
+  order-ish template rows → the existing followupAlert drives
+  `existing_order_followup` + handoff instead of a fresh-chat greeting.
 - **Date grounding + no delivery promises (2026-12-09).** `todayNote()`
   injects weekday+date+time (الأحد-indexed) so relative-day talk is
   anchored — the bot literally said «النهاردة (الأحد)» on a Wednesday.
