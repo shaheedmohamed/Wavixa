@@ -37,6 +37,17 @@ class MetaTestMessagingService
     }
 
     /**
+     * Hard stop when the admin-configured spend limit tripped on the WABA
+     * behind this phone number. Applies to every billable-capable send
+     * (text, interactive, template, media). Read receipts and typing
+     * indicators are free and stay ungated.
+     */
+    protected function assertSendAllowed(MetaTestPhoneNumber $phone): void
+    {
+        $phone->waba?->assertCanSend();
+    }
+
+    /**
      * Send a free-form text message. Only works inside the 24h conversation window.
      */
     public function sendTextMessage(MetaTestPhoneNumber $phone, string $to, string $text, ?MetaTestMessage $replyTo = null): MetaTestMessage
@@ -50,6 +61,8 @@ class MetaTestMessagingService
         if (!$phone->is_active) {
             throw new MetaTestApiException('Selected phone number is not active.', 400);
         }
+
+        $this->assertSendAllowed($phone);
 
         $payload = [
             'messaging_product' => 'whatsapp',
@@ -109,6 +122,8 @@ class MetaTestMessagingService
         if (!$phone->is_active) {
             throw new MetaTestApiException('Selected phone number is not active.', 400);
         }
+
+        $this->assertSendAllowed($phone);
 
         $body = trim((string) ($spec['body'] ?? ''));
         if ($body === '') {
@@ -192,6 +207,8 @@ class MetaTestMessagingService
         if ($template->status !== MetaTestTemplate::STATUS_APPROVED) {
             throw new MetaTestApiException("Template '{$template->name}' is not approved.", 400);
         }
+
+        $this->assertSendAllowed($phone);
 
         $payload = [
             'messaging_product' => 'whatsapp',
@@ -279,6 +296,8 @@ class MetaTestMessagingService
             throw new MetaTestApiException('No connected Meta WhatsApp account found.', 404);
         }
 
+        $this->assertSendAllowed($phone);
+
         $mediaBlock = ['id' => $mediaId];
         if ($caption && in_array($type, ['image', 'video', 'document'])) {
             $mediaBlock['caption'] = $caption;
@@ -337,6 +356,8 @@ class MetaTestMessagingService
         if (!$connection) {
             throw new MetaTestApiException('No connected Meta WhatsApp account found.', 404);
         }
+
+        $this->assertSendAllowed($phone);
 
         $mediaBlock = ['link' => $imageUrl];
         if ($caption) {
@@ -420,6 +441,8 @@ class MetaTestMessagingService
         if (!$connection || !$target->meta_message_id) {
             throw new MetaTestApiException('Cannot react to this message.', 400);
         }
+
+        $this->assertSendAllowed($phone);
 
         $to = $target->direction === MetaTestMessage::DIRECTION_INCOMING
             ? $target->from_phone
@@ -725,6 +748,12 @@ class MetaTestMessagingService
         }
 
         $message->update($updates);
+
+        // Instant local billable counter + estimated spend — drives the
+        // admin spend limit between pricing_analytics syncs.
+        if (!empty($meta['pricing']) && filter_var($meta['pricing']['billable'] ?? false, FILTER_VALIDATE_BOOLEAN)) {
+            $message->phoneNumber?->waba?->recordBillableMessage($meta['pricing']['category'] ?? null);
+        }
 
         // Keep the mirrored whatsapp_messages row in sync so the unified
         // /messages and admin logs show live Meta delivery states.

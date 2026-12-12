@@ -139,4 +139,18 @@ return [
         'authentication_international' => (float) env('META_PRICE_AUTHENTICATION_INTL', 0.0242),
         'service' => 0.0,
     ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Partner shared line of credit (Solution Partner billing)
+    |--------------------------------------------------------------------------
+    |
+    | Once the business is granted a WHATSAPP_BUSINESS extended credit line,
+    | admins can attach it to any customer WABA from /admin/meta-wabas —
+    | the customer then needs no card of their own and Meta bills us.
+    | META_SYSTEM_USER_TOKEN needs business_management + whatsapp scopes on
+    | the business that owns the credit line; falls back to META_ACCESS_TOKEN.
+    */
+    'credit_line_id' => env('META_CREDIT_LINE_ID'),
+    'system_user_token' => env('META_SYSTEM_USER_TOKEN', env('META_ACCESS_TOKEN')),
 ];

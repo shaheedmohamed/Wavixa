@@ -309,6 +309,27 @@ class AdminService {
       headers: { 'Content-Type': 'multipart/form-data' },
     });
   }
+
+  // Meta WABA billing (official WhatsApp Business Platform)
+  getMetaWabas(params = {}) {
+    return api.get('/admin/meta-wabas', { params });
+  }
+
+  syncMetaWaba(id) {
+    return api.post(`/admin/meta-wabas/${id}/sync`);
+  }
+
+  syncAllMetaWabas() {
+    return api.post('/admin/meta-wabas/sync-all');
+  }
+
+  updateMetaWabaLimit(id, data) {
+    return api.put(`/admin/meta-wabas/${id}/limit`, data);
+  }
+
+  attachMetaWabaCredit(id) {
+    return api.post(`/admin/meta-wabas/${id}/attach-credit`);
+  }
 }
 
 export default new AdminService();

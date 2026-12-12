@@ -142,6 +142,43 @@ numbers, and templates in `meta_test_*` tables.
 - The older `meta_whatsapp_*` tables + `/api/whatsapp/cloud/*` routes are a dormant
   duplicate; the UI points at the meta-test module (Devices.vue calls `/meta-test/*`).
 
+### Admin WABA billing page (2026-12-12) — /admin/meta-wabas
+
+Cross-account billing view + owner-set send limits for every onboarded WABA.
+`AdminMetaWabasController` under `/api/admin/meta-wabas/*` (nested inside the
+`auth:sanctum + admin + meta-test` group in api.php); page = `AdminMetaWabas.vue`.
+
+- **Payment status is NOT `primary_funding_id`** — that field is gated to
+  *Business Solution Provider* apps (ours is a plain Tech Provider; Meta
+  returns code 10). `WabaBillingService::syncPaymentStatus` tries it anyway
+  (future BSP upgrade) then falls back to `GET /{phone_id}?fields=health_status`
+  reading the **WABA entity**: error `141006` = no working payment method,
+  `AVAILABLE` = funding OK. Tokens invalidated by customer password changes
+  land as `token_invalid` (customer must re-connect).
+- **`pricing_analytics` granularity is `DAILY`** — `MONTHLY` rejects a
+  month-to-date window ("Too small time window", subcode 2388087). Data
+  points carry `volume` always and `cost` only for charged categories
+  (service replies produce volume with no cost).
+- **Limits on `meta_test_wabas`** (`spend_limit_amount` USD/month,
+  `spend_limit_messages`): `MetaTestWaba::assertCanSend()` throws 402 and is
+  called inside every billable `MetaTestMessagingService` send method — this
+  gates UI sends, campaigns (recipients fail with the message), public API
+  AND the seller bot. `updateMessageStatus` feeds `period_billable_messages`
+  + `period_spend_estimate` (uses `config('meta.pricing_rates')`) on every
+  `pricing.billable` status webhook — the effective spend is
+  `max(synced_amount, estimate)` so limits trip between hourly syncs.
+  `meta-test:sync-waba-billing` runs hourly via scheduler.
+- **"Attach my card" reality**: Meta has no API to add a raw card to someone
+  else's WABA — card goes in manually via Billing Hub (needs BM access to the
+  customer's business). The automatable version is a **shared line of
+  credit**: `POST /{credit_line_id}/whatsapp_credit_sharing_and_attach` —
+  the `attach-credit` endpoint is already wired and waits for
+  `META_CREDIT_LINE_ID` + `META_SYSTEM_USER_TOKEN` in `.env` (requires the
+  business to hold a WHATSAPP_BUSINESS extended credit line).
+- Commands in `app/Console/Commands/` are auto-discovered by FILENAME→class
+  convention — a `Foo.php` file must declare class `Foo`, or the command
+  silently never registers (burned on `SyncWabaBillingCommand`).
+
 ### «البياع» seller bot on the Cloud API (ported from CRM 2026-12-07)
 
 The Trendat sales bot lives in `app/Modules/MetaTest/` — same logic as

@@ -246,6 +246,7 @@ export default {
         badgeClass: 'bg-emerald-50 text-emerald-700 border border-emerald-200/60',
         items: [
           { path: '/admin/sessions', label: 'جلسات WhatsApp', icon: 'whatsapp' },
+          { path: '/admin/meta-wabas', label: 'حسابات WhatsApp الرسمية (WABA)', icon: 'meta' },
           { path: '/admin/devices', label: 'الأجهزة المتصلة', icon: 'device' },
           { path: '/admin/queue', label: 'طابور الإرسال (Queue)', icon: 'queue' },
         ]

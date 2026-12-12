@@ -22,3 +22,7 @@ Schedule::command('crm:resolve-pending-media')->everyMinute()->withoutOverlappin
 // «البياع» seller bot (Meta Cloud API path): keep the local catalog mirror
 // warm so the bot always knows the store's real product names/prices.
 Schedule::command('seller-bot:sync-catalog')->everyFifteenMinutes()->withoutOverlapping();
+
+// Meta WABA billing: refresh payment-method state + monthly spend so the
+// admin credit limits on /admin/meta-wabas stay near-real-time.
+Schedule::command('meta-test:sync-waba-billing')->hourly()->withoutOverlapping();

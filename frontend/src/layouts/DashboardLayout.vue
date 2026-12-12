@@ -649,6 +649,7 @@ export default {
       { path: '/admin/users', label: t('search_pages.users') },
       { path: '/admin/messages', label: t('search_pages.system_messages') },
       { path: '/admin/sessions', label: t('search_pages.sessions') },
+      { path: '/admin/meta-wabas', label: 'حسابات WhatsApp الرسمية (WABA)' },
       { path: '/admin/api-keys', label: t('search_pages.admin_api_keys') },
       { path: '/admin/subscriptions', label: t('search_pages.admin_subscriptions') },
       { path: '/admin/plans', label: t('search_pages.plans') },

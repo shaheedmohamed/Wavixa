@@ -73,6 +73,7 @@ import AdminPayments from '@/pages/admin/AdminPayments.vue';
 import AdminSettings from '@/pages/admin/AdminSettings.vue';
 import AdminNotifications from '@/pages/admin/AdminNotifications.vue';
 import AdminMetaAds from '@/pages/admin/AdminMetaAds.vue';
+import AdminMetaWabas from '@/pages/admin/AdminMetaWabas.vue';
 import AdminTelegramSessions from '@/pages/admin/AdminTelegramSessions.vue';
 import AdminTelegramMessages from '@/pages/admin/AdminTelegramMessages.vue';
 import AdminTelegramCampaigns from '@/pages/admin/AdminTelegramCampaigns.vue';
@@ -471,6 +472,12 @@ const routes = [
     path: '/admin/settings',
     name: 'AdminSettings',
     component: AdminSettings,
+    meta: { requiresAuth: true, requiresAdmin: true, layout: 'dashboard' },
+  },
+  {
+    path: '/admin/meta-wabas',
+    name: 'AdminMetaWabas',
+    component: AdminMetaWabas,
     meta: { requiresAuth: true, requiresAdmin: true, layout: 'dashboard' },
   },
   {

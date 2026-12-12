@@ -39,6 +39,7 @@ use App\Modules\Billing\Controllers\PayPalController;
 use App\Modules\Auth\Controllers\SettingsController;
 use App\Modules\Dashboard\Controllers\AdminController;
 use App\Http\Controllers\Admin\MetaAdsController;
+use App\Http\Controllers\Admin\AdminMetaWabasController;
 use App\Http\Controllers\Admin\MessengerAdminController;
 use App\Http\Controllers\Api\MetaPixelController;
 use App\Http\Controllers\Api\ReputationController;
@@ -545,6 +546,15 @@ Route::middleware(['api', HandleCors::class])->group(function () {
             Route::delete('/messages/{id}', [AdminController::class, 'deleteTelegramMessage']);
             Route::get('/campaigns', [AdminController::class, 'telegramCampaigns']);
             Route::delete('/campaigns/{id}', [AdminController::class, 'deleteTelegramCampaign']);
+        });
+
+        // Meta WhatsApp Business (Cloud API) — cross-account WABA billing
+        Route::middleware(['meta-test'])->prefix('meta-wabas')->group(function () {
+            Route::get('/', [AdminMetaWabasController::class, 'index']);
+            Route::post('/sync-all', [AdminMetaWabasController::class, 'syncAll']);
+            Route::post('/{id}/sync', [AdminMetaWabasController::class, 'sync']);
+            Route::put('/{id}/limit', [AdminMetaWabasController::class, 'updateLimit']);
+            Route::post('/{id}/attach-credit', [AdminMetaWabasController::class, 'attachCredit']);
         });
 
         // Messenger Management
