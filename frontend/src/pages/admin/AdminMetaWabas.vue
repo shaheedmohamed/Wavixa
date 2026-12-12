@@ -430,7 +430,7 @@ export default {
     };
 
     const attachCredit = async (w) => {
-      if (!meta.credit_line_configured) return;
+      if (!meta.credit_line_configured) return; 
       if (!confirm(`ربط خط الائتمان بتاعك بحساب "${w.name || w.meta_waba_id}"؟\nميتا هتحاسبك انت على استهلاك العميل ده — تأكد إنك حاطط له ليميت.`)) return;
       attaching.value = w.id;
       try {
