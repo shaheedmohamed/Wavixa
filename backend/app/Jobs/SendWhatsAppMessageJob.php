@@ -219,18 +219,20 @@ class SendWhatsAppMessageJob implements ShouldQueue
             $this->setTyping($session, $to, true);
         }
 
+        $idemToken = $this->idempotencyToken($message);
         $result = match ($message->message_type) {
-            'text' => $this->sendTextMessage($serviceUrl, $nodeUserId, $to, $messageContent),
+            'text' => $this->sendTextMessage($serviceUrl, $nodeUserId, $to, $messageContent, $idemToken),
             'image', 'video', 'voice' => $this->sendMediaMessage(
                 $serviceUrl,
                 $nodeUserId,
                 $to,
                 $message->message_type,
-                $message->message
+                $message->message,
+                $idemToken
             ),
-            'document' => $this->sendDocumentMessage($serviceUrl, $nodeUserId, $to, $message->message),
-            'contact' => $this->sendContactMessage($serviceUrl, $nodeUserId, $to, $message->message),
-            'location' => $this->sendLocationMessage($serviceUrl, $nodeUserId, $to, $message->message),
+            'document' => $this->sendDocumentMessage($serviceUrl, $nodeUserId, $to, $message->message, $idemToken),
+            'contact' => $this->sendContactMessage($serviceUrl, $nodeUserId, $to, $message->message, $idemToken),
+            'location' => $this->sendLocationMessage($serviceUrl, $nodeUserId, $to, $message->message, $idemToken),
             default => throw new \Exception("Unsupported message type: {$message->message_type}"),
         };
 
@@ -520,14 +522,26 @@ class SendWhatsAppMessageJob implements ShouldQueue
     }
 
     /**
+     * Engine idempotency token: the DB row is the send's identity — job
+     * retries resubmit the same token so the engine adopts the first stanza
+     * instead of emitting a second (kept in sync with the WavixaCRM copy).
+     */
+    private function idempotencyToken(WhatsAppMessage $message): string
+    {
+        $heal = (int) (is_array($message->payload ?? null) ? ($message->payload['heal_attempts'] ?? 0) : 0);
+        return 'wa_msg_' . $message->id . ($heal > 0 ? '_h' . $heal : '');
+    }
+
+    /**
      * Send a text message via WhatsApp service.
      */
-    private function sendTextMessage(string $serviceUrl, string $nodeUserId, string $to, string $messageText): array
+    private function sendTextMessage(string $serviceUrl, string $nodeUserId, string $to, string $messageText, ?string $idemToken = null): array
     {
         $response = $this->request(100)->post("{$serviceUrl}/api/whatsapp/send-message", [
             'userId' => $nodeUserId,
             'to' => $to,
             'message' => $messageText,
+            'clientMessageId' => $idemToken,
         ]);
 
         return $this->parseServiceResponse($response, 'text');
@@ -536,7 +550,7 @@ class SendWhatsAppMessageJob implements ShouldQueue
     /**
      * Send a media message via WhatsApp service.
      */
-    private function sendMediaMessage(string $serviceUrl, string $nodeUserId, string $to, string $type, string $content): array
+    private function sendMediaMessage(string $serviceUrl, string $nodeUserId, string $to, string $type, string $content, ?string $idemToken = null): array
     {
         $serviceType = match ($type) {
             'voice' => 'voice',
@@ -561,6 +575,7 @@ class SendWhatsAppMessageJob implements ShouldQueue
             'to' => $to,
             'type' => $serviceType,
             'content' => $mediaContent,
+            'clientMessageId' => $idemToken,
         ];
         if ($caption !== '') {
             $params['caption'] = $caption;
@@ -577,7 +592,7 @@ class SendWhatsAppMessageJob implements ShouldQueue
     /**
      * Send a document/file message via WhatsApp service.
      */
-    private function sendDocumentMessage(string $serviceUrl, string $nodeUserId, string $to, string $payload): array
+    private function sendDocumentMessage(string $serviceUrl, string $nodeUserId, string $to, string $payload, ?string $idemToken = null): array
     {
         $data = json_decode($payload, true);
         if (!is_array($data) || empty($data['content'])) {
@@ -593,6 +608,7 @@ class SendWhatsAppMessageJob implements ShouldQueue
             'type' => 'document',
             'content' => $data['content'],
             'fileName' => $fileName,
+            'clientMessageId' => $idemToken,
         ];
         if ($caption !== '') {
             $params['caption'] = $caption;
@@ -606,7 +622,7 @@ class SendWhatsAppMessageJob implements ShouldQueue
     /**
      * Send a contact message via WhatsApp service.
      */
-    private function sendContactMessage(string $serviceUrl, string $nodeUserId, string $to, string $content): array
+    private function sendContactMessage(string $serviceUrl, string $nodeUserId, string $to, string $content, ?string $idemToken = null): array
     {
         // Content stored as "Display Name (Phone)"
         if (preg_match('/^(.*)\s\(([^)]+)\)$/', $content, $matches)) {
@@ -625,6 +641,7 @@ class SendWhatsAppMessageJob implements ShouldQueue
                 'displayName' => $displayName,
                 'phone' => $phone,
             ],
+            'clientMessageId' => $idemToken,
         ]);
 
         return $this->parseServiceResponse($response, 'contact');
@@ -633,7 +650,7 @@ class SendWhatsAppMessageJob implements ShouldQueue
     /**
      * Send a location message via WhatsApp service.
      */
-    private function sendLocationMessage(string $serviceUrl, string $nodeUserId, string $to, string $content): array
+    private function sendLocationMessage(string $serviceUrl, string $nodeUserId, string $to, string $content, ?string $idemToken = null): array
     {
         // Content stored as "Name (lat, long)"
         if (preg_match('/^(.*)\s\(([-\d.]+),\s*([-\d.]+)\)$/', $content, $matches)) {
@@ -656,6 +673,7 @@ class SendWhatsAppMessageJob implements ShouldQueue
                 'name' => $name,
                 'address' => '',
             ],
+            'clientMessageId' => $idemToken,
         ]);
 
         return $this->parseServiceResponse($response, 'location');
@@ -667,6 +685,11 @@ class SendWhatsAppMessageJob implements ShouldQueue
     private function parseServiceResponse($response, string $type): array
     {
         if (!$response->successful()) {
+            // Same idempotency token mid-send elsewhere — retry and adopt
+            // rather than emitting a second stanza (anti-duplicate path).
+            if (($response->json()['code'] ?? '') === 'DUPLICATE_IN_FLIGHT') {
+                throw new \RuntimeException('THROTTLE:30');
+            }
             throw new \Exception("WhatsApp service returned HTTP {$response->status()}");
         }
 

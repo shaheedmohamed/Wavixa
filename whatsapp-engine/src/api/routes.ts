@@ -883,12 +883,34 @@ export function createRoutes(deps: RouteDependencies): express.Router {
       return;
     }
 
-    // 2. Duplicate protection / Idempotency (Spec item 18)
+    // 2. Duplicate protection / Idempotency (Spec item 18). A resubmission of
+    // an already-SENT token returns the original messageId instead of a 2nd
+    // stanza — this is what makes CRM queue retries + heal resends safe: a
+    // job killed mid-send (worker timeout, socket flap) retries into the
+    // SAME token and adopts the stanza that already went out, so the customer
+    // never receives the message twice.
     const messageToken = clientMessageId || req.body.messageId || String(Date.now());
-    const isNew = idempotencyManager.acquire(sessionId, messageToken);
-    if (!isNew) {
-      logger.warn({ sessionId, to, messageToken }, 'send rejected: duplicate submission');
-      res.status(409).json({ success: false, message: 'Duplicate message submission rejected' });
+    const acq = idempotencyManager.acquire(sessionId, messageToken);
+    if (acq.kind === 'duplicate') {
+      if (acq.record.state === 'sent' && acq.record.messageId) {
+        logger.info(
+          { sessionId, to, messageToken, messageId: acq.record.messageId },
+          'send deduped: returning original messageId',
+        );
+        res.json({
+          success: true,
+          messageId: acq.record.messageId,
+          status: 'sent',
+          deduped: true,
+        });
+        return;
+      }
+      logger.warn({ sessionId, to, messageToken }, 'send rejected: duplicate submission in flight');
+      res.status(409).json({
+        success: false,
+        code: 'DUPLICATE_IN_FLIGHT',
+        message: 'Duplicate message submission rejected',
+      });
       return;
     }
 
@@ -1058,6 +1080,7 @@ export function createRoutes(deps: RouteDependencies): express.Router {
 
       metrics.incSent();
       healthMonitor.recordActivity(sessionId);
+      idempotencyManager.markSent(sessionId, messageToken, result.id);
 
       eventBus.emit('message.sent', {
         event: 'message.sent',
@@ -1079,6 +1102,7 @@ export function createRoutes(deps: RouteDependencies): express.Router {
         status: 'sent',
       });
     } catch (err) {
+      idempotencyManager.markFailed(sessionId, messageToken);
       res.status(500).json({
         success: false,
         message: err instanceof Error ? err.message : 'Message send failed',
