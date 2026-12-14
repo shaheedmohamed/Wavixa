@@ -879,7 +879,7 @@ export function createRoutes(deps: RouteDependencies): express.Router {
     const consent = consentManager.canSend(to);
     if (!consent.allowed) {
       logger.warn({ sessionId, to, reason: consent.reason }, 'send rejected: consent');
-      res.status(403).json({ success: false, message: `Opt-in check rejected: ${consent.reason}` });
+      res.status(403).json({ success: false, code: 'CONSENT_REJECTED', message: `Opt-in check rejected: ${consent.reason}` });
       return;
     }
 
@@ -900,6 +900,7 @@ export function createRoutes(deps: RouteDependencies): express.Router {
         res.json({
           success: true,
           messageId: acq.record.messageId,
+          ...(clientMessageId ? { clientMessageId: String(clientMessageId) } : {}),
           status: 'sent',
           deduped: true,
         });
@@ -921,9 +922,11 @@ export function createRoutes(deps: RouteDependencies): express.Router {
     });
 
     if (!rateCheck.allowed) {
+      idempotencyManager.markFailed(sessionId, messageToken);
       logger.warn({ sessionId, to, resetMs: rateCheck.resetMs }, 'send rejected: rate limit');
       res.status(429).json({
         success: false,
+        code: 'RATE_LIMITED',
         message: 'Device sending rate limit reached. Delaying next message.',
         retryAfterMs: rateCheck.resetMs,
       });
@@ -1004,7 +1007,12 @@ export function createRoutes(deps: RouteDependencies): express.Router {
           ? (spec as any).buttons.slice(0, 3)
           : [];
         if (!specButtons.length) {
-          res.status(400).json({ success: false, message: 'interactive message requires at least one button' });
+          idempotencyManager.markFailed(sessionId, messageToken);
+          res.status(400).json({
+            success: false,
+            code: 'INVALID_INTERACTIVE',
+            message: 'interactive message requires at least one button',
+          });
           return;
         }
         const bodyText =
@@ -1091,6 +1099,7 @@ export function createRoutes(deps: RouteDependencies): express.Router {
         data: {
           message: messageLabel,
           messageType: msgType,
+          ...(clientMessageId ? { client_message_id: String(clientMessageId) } : {}),
           ...(outboundMediaUrl ? { mediaUrl: outboundMediaUrl } : {}),
           ...(sentByBot ? { autoReply: true } : {}),
         },
@@ -1099,13 +1108,34 @@ export function createRoutes(deps: RouteDependencies): express.Router {
       res.json({
         success: true,
         messageId: result.id,
+        ...(clientMessageId ? { clientMessageId: String(clientMessageId) } : {}),
         status: 'sent',
       });
     } catch (err) {
       idempotencyManager.markFailed(sessionId, messageToken);
-      res.status(500).json({
+      const errMsg = err instanceof Error ? err.message : 'Message send failed';
+      let code = 'SEND_FAILED';
+      let httpStatus = 500;
+      if (/No reachable devices|No devices found/i.test(errMsg)) {
+        code = 'NO_REACHABLE_DEVICES';
+        httpStatus = 422;
+      } else if (/Failed to encrypt/i.test(errMsg)) {
+        code = 'ENCRYPT_FAILED';
+        httpStatus = 422;
+      } else if (/Not authenticated/i.test(errMsg)) {
+        code = 'NOT_AUTHENTICATED';
+        httpStatus = 409;
+      } else if (/timed out/i.test(errMsg)) {
+        code = 'ENGINE_TIMEOUT';
+        httpStatus = 504;
+      } else if (/Connection Closed|socket not open|Connection Terminated|Connection was lost/i.test(errMsg)) {
+        code = 'CONNECTION_LOST';
+        httpStatus = 503;
+      }
+      res.status(httpStatus).json({
         success: false,
-        message: err instanceof Error ? err.message : 'Message send failed',
+        code,
+        message: errMsg,
       });
     }
   });
@@ -1439,6 +1469,24 @@ export function createRoutes(deps: RouteDependencies): express.Router {
         message: err instanceof Error ? err.message : 'peer reset failed',
       });
     }
+  });
+
+  // Inspect persisted/in-flight idempotency token state so Laravel can
+  // reconcile timed-out or ambiguous sends deterministically before retrying.
+  router.get('/internal/idempotency/:sessionId/:token', (req: Request, res: Response) => {
+    const sessionId = String(req.params.sessionId || '');
+    const token = String(req.params.token || '');
+    if (!sessionId || !token) {
+      res.status(400).json({ success: false, message: 'sessionId and token are required' });
+      return;
+    }
+    const rec = idempotencyManager.get(sessionId, token);
+    res.json({
+      success: true,
+      state: rec?.state ?? 'unknown',
+      messageId: rec?.messageId ?? null,
+      updatedAt: rec?.updatedAt ?? null,
+    });
   });
 
   // Group metadata — subject, owner and the live participant list with

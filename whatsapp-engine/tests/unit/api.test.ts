@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import express from 'express';
 import { createRoutes } from '../../src/api/routes.js';
 import { MemorySessionStore } from '../../src/session/SessionStore.js';
@@ -10,6 +10,11 @@ import { ConsentManager } from '../../src/safety/ConsentManager.js';
 import { IdempotencyManager } from '../../src/safety/IdempotencyManager.js';
 import { HealthMonitor } from '../../src/monitoring/HealthMonitor.js';
 import { MetricsCollector } from '../../src/monitoring/MetricsCollector.js';
+import {
+  parseGroupParticipant,
+  shouldForceRetrySessionReplace,
+  shouldIncludeDeviceIdentityForType,
+} from '../../src/waweb/WaClient.js';
 import http from 'http';
 
 describe('Internal REST API & Endpoint Contracts', () => {
@@ -19,7 +24,7 @@ describe('Internal REST API & Endpoint Contracts', () => {
   const messageManager = new MessageManager();
   const rateLimiter = new MessageRateLimiter();
   const consentManager = new ConsentManager();
-  const idempotencyManager = new IdempotencyManager();
+  const idempotencyManager = new IdempotencyManager(24 * 60 * 60 * 1000, null);
   const healthMonitor = new HealthMonitor();
   const metrics = MetricsCollector.getInstance();
 
@@ -108,5 +113,99 @@ describe('Internal REST API & Endpoint Contracts', () => {
     expect(res1.status).toBe(409);
     expect(data1.success).toBe(false);
     expect(data1.message).toMatch(/not connected/i);
+  });
+
+  it('GET /internal/idempotency/:sessionId/:token reports token lifecycle state', async () => {
+    const authHeaders = { Authorization: 'Bearer wavixa-local-api-key-2026' };
+
+    const unknownRes = await fetch(`${baseUrl}/internal/idempotency/sess_x/tok_missing`, { headers: authHeaders });
+    expect(unknownRes.status).toBe(200);
+    expect(await unknownRes.json()).toMatchObject({ success: true, state: 'unknown', messageId: null });
+
+    idempotencyManager.acquire('sess_x', 'tok_1');
+    const sendingRes = await fetch(`${baseUrl}/internal/idempotency/sess_x/tok_1`, { headers: authHeaders });
+    expect(await sendingRes.json()).toMatchObject({ success: true, state: 'sending', messageId: null });
+
+    idempotencyManager.markSent('sess_x', 'tok_1', '3EB0ABC123');
+    const sentRes = await fetch(`${baseUrl}/internal/idempotency/sess_x/tok_1`, { headers: authHeaders });
+    expect(await sentRes.json()).toMatchObject({ success: true, state: 'sent', messageId: '3EB0ABC123' });
+  });
+
+  it('WaClient protocol helpers enforce device-identity, group JID preservation, and retry safety', () => {
+    expect(shouldIncludeDeviceIdentityForType('pkmsg')).toBe(true);
+    expect(shouldIncludeDeviceIdentityForType('msg')).toBe(false);
+    expect(shouldIncludeDeviceIdentityForType('skmsg')).toBe(false);
+
+    expect(shouldForceRetrySessionReplace(true, 1)).toBe(false);
+    expect(shouldForceRetrySessionReplace(true, 2)).toBe(true);
+    expect(shouldForceRetrySessionReplace(false, 1)).toBe(true);
+
+    expect(parseGroupParticipant({ jid: '194209881571452:0@lid', type: 'admin' })).toEqual({
+      jid: '194209881571452@lid',
+      lid: '194209881571452@lid',
+      pn: undefined,
+      admin: true,
+      superadmin: false,
+    });
+    expect(
+      parseGroupParticipant({ jid: '201012345678:4@s.whatsapp.net', lid: '111222333:0@lid', phone_number: '201012345678' }),
+    ).toEqual({
+      jid: '201012345678@s.whatsapp.net',
+      lid: '111222333@lid',
+      pn: '201012345678@s.whatsapp.net',
+      admin: false,
+      superadmin: false,
+    });
+  });
+
+  it('POST /internal/messages/send releases idempotency lock on 429 rate-limit and 400 validation failure', async () => {
+    const authHeaders = {
+      'Content-Type': 'application/json',
+      Authorization: 'Bearer wavixa-local-api-key-2026',
+    };
+    const fakeSession = {
+      sessionId: 'sess_ready_1',
+      getState: () => 'READY',
+      getClient: () => ({ seedLidMappings: () => {} }),
+    } as unknown as Session;
+    activeSessions.set('sess_ready_1', fakeSession);
+
+    try {
+      // 1. 400 invalid interactive payload must mark idempotency failed so retry works
+      const res400 = await fetch(`${baseUrl}/internal/messages/send`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({
+          sessionId: 'sess_ready_1',
+          to: '201011679726@s.whatsapp.net',
+          type: 'interactive',
+          content: { body: 'hi', buttons: [] },
+          clientMessageId: 'tok_400_test',
+        }),
+      });
+      expect(res400.status).toBe(400);
+      expect(idempotencyManager.get('sess_ready_1', 'tok_400_test')?.state).toBe('failed');
+
+      // 2. Exhaust rate limit (30/min) then verify 31st request returns 429 AND unlocks token
+      for (let i = 0; i < 30; i++) {
+        rateLimiter.checkLimit('device:sess_ready_1', { maxRequests: 30, windowMs: 60000 });
+      }
+      const res429 = await fetch(`${baseUrl}/internal/messages/send`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({
+          sessionId: 'sess_ready_1',
+          to: '201011679726@s.whatsapp.net',
+          message: 'rate test',
+          clientMessageId: 'tok_429_test',
+        }),
+      });
+      expect(res429.status).toBe(429);
+      const body429 = await res429.json();
+      expect(body429.code).toBe('RATE_LIMITED');
+      expect(idempotencyManager.get('sess_ready_1', 'tok_429_test')?.state).toBe('failed');
+    } finally {
+      activeSessions.delete('sess_ready_1');
+    }
   });
 });

@@ -179,6 +179,18 @@ Cross-account billing view + owner-set send limits for every onboarded WABA.
   convention — a `Foo.php` file must declare class `Foo`, or the command
   silently never registers (burned on `SyncWabaBillingCommand`).
 
+### MARKETING→UTILITY template swap (2026-12-14)
+
+The five suqlive WABA-70 templates (`staff_alert`, `reward_promo`,
+`promo_generic`, `reward_notice`, `staff_notice`) were deleted and recreated
+as UTILITY under `_u`-suffixed names (e.g. `reward_promo_u`) — Meta error
+2388025 locks a deleted name's category for ~4 weeks, so same-name recreation
+as UTILITY is impossible before then. `PublicMetaWhatsAppController::
+resolveTemplate` falls back to `$name.'_u'` when the exact name misses, so
+external callers (suqlive backend via /api/public/meta/send-template) keep
+working unchanged. `message_template_status_update` webhook syncs approval
+status into `meta_test_templates` automatically.
+
 ### «البياع» seller bot on the Cloud API (ported from CRM 2026-12-07)
 
 The Trendat sales bot lives in `app/Modules/MetaTest/` — same logic as
@@ -298,10 +310,34 @@ The Trendat sales bot lives in `app/Modules/MetaTest/` — same logic as
 - **Catalog**: `seller-bot:sync-catalog` scheduled every 15 min in
   `routes/console.php`; live settings row id=1 (user 164) was **re-pointed
   to phone id 66 (+20 11 16422782 suqlive) on 2026-12-09** — the OLD store
-  number onboarded to Cloud API 12-08 19:23. phone 65 (98503107) has no
-  settings → customers on it get silence. Check `phone_number_id` on the
+  number onboarded to Cloud API 12-08 19:23. Check `phone_number_id` on the
   message row vs `seller_bot_settings.phone_number_id` when "the bot
-  ignores a chat" — a number with no settings dispatches NOTHING (no log).
+  ignores a chat" — a number whose settings row is missing or
+  `is_enabled=0` dispatches NOTHING (no log).
+- **Multi-store isolation + public API (2026-12-14).** «كل أكونت ليه بوت
+  بياع لوحده» — one settings row per (user, phone). New columns:
+  `seller_bot_knowledge.phone_number_id`, `seller_bot_coach_messages.
+  phone_number_id` (both indexed; rows for user 164 backfilled to 66),
+  `seller_bot_settings.store_name` (brand shown in footers/prompts —
+  `storeDisplayName()` falls back to the phone's display_name, then slug;
+  the old hardcoded «تريندات» strings are gone). `SellerBotService::coach`
+  takes an optional `?SellerBotSetting` and writes/reads knowledge+history
+  scoped to it. Settings row **id=2** now exists for phone 65 (سوق لايف),
+  `is_enabled=0` until its store is confirmed — 29 legacy conv rows already
+  sit on 65. Dashboard controller resolves the bot via `?settings_id=` /
+  `?phone_number_id=` (`resolveSetting`), falling back to enabled-first —
+  `overview` also returns `bots[]` for a future switcher.
+  **`PublicSellerBotController`** exposes the whole dashboard surface under
+  `/api/public/seller-bot/*` (VerifyApiKey + throttle:api-key):
+  overview, GET/PUT settings, conversations(+messages/pause/resume),
+  orders, order-confirmations (scoped by `api_key_id` — a key only sees
+  cards IT sent), products(+sync), knowledge CRUD, GET+POST coach, logs.
+  Resolution: `?settings_id` → `?phone_number_id` (local or Meta id) →
+  **the key's `meta_phone_number_id`** → account's primary bot (unbound
+  keys only — a bound key NEVER slides into a sibling store's data).
+  PUT /settings first-creates the row for the resolved phone, so a new
+  store = new phone + new bound key + one PUT. SuqLive keys: 30 "suqlive
+  store"→phone 65, 31 "suqlive-site"→phone 66 (the live Trendat bot).
 - **Anti-hallucination guard (2026-12-09).** Burned: with zero products in
   focus the model still pitched «أقراص غسالة الأطباق 5973» out of the
   reference index and even persisted `focused_product_ids` into memory.

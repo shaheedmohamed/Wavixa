@@ -37,17 +37,34 @@ describe('Safety Engine, Rate Limiting & Anti-Abuse Primitives', () => {
     expect(consent.canSend(phone).allowed).toBe(true);
   });
 
-  it('IdempotencyManager rejects duplicate dispatches within TTL window', () => {
-    const idem = new IdempotencyManager(60000);
+  it('IdempotencyManager deduplicates in-flight/sent dispatches and allows failed retries', () => {
+    const idem = new IdempotencyManager(60000, null);
 
     const first = idem.acquire('session_1', 'client_msg_uuid_99');
-    expect(first).toBe(true);
+    expect(first).toEqual({ kind: 'new' });
 
-    const duplicate = idem.acquire('session_1', 'client_msg_uuid_99');
-    expect(duplicate).toBe(false); // rejected
+    const duplicateInFlight = idem.acquire('session_1', 'client_msg_uuid_99');
+    expect(duplicateInFlight.kind).toBe('duplicate');
+    if (duplicateInFlight.kind === 'duplicate') {
+      expect(duplicateInFlight.record.state).toBe('sending');
+    }
+
+    // markFailed allows retry with same token
+    idem.markFailed('session_1', 'client_msg_uuid_99');
+    expect(idem.get('session_1', 'client_msg_uuid_99')?.state).toBe('failed');
+    expect(idem.acquire('session_1', 'client_msg_uuid_99')).toEqual({ kind: 'new' });
+
+    // markSent returns original messageId on duplicate submission
+    idem.markSent('session_1', 'client_msg_uuid_99', '3EB0ORIGINAL');
+    const duplicateSent = idem.acquire('session_1', 'client_msg_uuid_99');
+    expect(duplicateSent.kind).toBe('duplicate');
+    if (duplicateSent.kind === 'duplicate') {
+      expect(duplicateSent.record.state).toBe('sent');
+      expect(duplicateSent.record.messageId).toBe('3EB0ORIGINAL');
+    }
 
     const differentMsg = idem.acquire('session_1', 'client_msg_uuid_100');
-    expect(differentMsg).toBe(true);
+    expect(differentMsg).toEqual({ kind: 'new' });
   });
 
   it('RiskEngine computes score and triggers appropriate safety actions', () => {

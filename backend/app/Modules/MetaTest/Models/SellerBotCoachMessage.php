@@ -12,6 +12,7 @@ class SellerBotCoachMessage extends Model
 
     protected $fillable = [
         'user_id',
+        'phone_number_id',
         'role',
         'content',
         'learned',

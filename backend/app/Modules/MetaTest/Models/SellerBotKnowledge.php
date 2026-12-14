@@ -12,6 +12,7 @@ class SellerBotKnowledge extends Model
 
     protected $fillable = [
         'user_id',
+        'phone_number_id',
         'kind',
         'title',
         'content',

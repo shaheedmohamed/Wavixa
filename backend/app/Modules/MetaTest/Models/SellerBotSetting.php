@@ -19,6 +19,7 @@ class SellerBotSetting extends Model
         'store_base_url',
         'store_api_key',
         'store_slug',
+        'store_name',
         'store_products_path',
         'store_order_path',
         'store_quote_path',

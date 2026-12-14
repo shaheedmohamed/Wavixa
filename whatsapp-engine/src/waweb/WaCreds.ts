@@ -219,6 +219,9 @@ export class FileCredsStore {
   }
 
   public delete(sessionId: string): void {
+    // Drop any queued write first — a pending snapshot flushing after the
+    // unlink would silently resurrect the credentials we just removed.
+    this.pendingSnapshots.delete(sessionId);
     const file = this.fileFor(sessionId);
     if (fs.existsSync(file)) {
       fs.unlinkSync(file);

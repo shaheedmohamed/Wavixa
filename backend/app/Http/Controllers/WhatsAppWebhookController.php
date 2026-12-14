@@ -260,6 +260,7 @@ class WhatsAppWebhookController extends Controller
                 'message' => 'nullable|string',
                 'messageType' => 'nullable|string',
                 'messageId' => 'required|string',
+                'clientMessageId' => 'nullable|string|max:120',
                 'mediaUrl' => 'nullable|string',
                 'timestamp' => 'nullable',
             ]);
@@ -343,10 +344,13 @@ class WhatsAppWebhookController extends Controller
                 }
 
                 if ($message) {
+                    $rank = ['failed' => 0, 'pending' => 1, 'queued' => 1, 'processing' => 1, 'retrying' => 1, 'sent' => 2, 'delivered' => 3, 'read' => 4];
                     $updateData = [
-                        'status' => WhatsAppMessage::STATUS_SENT,
-                        'sent_at' => now(),
+                        'sent_at' => $message->sent_at ?: now(),
                     ];
+                    if (($rank[$message->status] ?? 0) < ($rank[WhatsAppMessage::STATUS_SENT] ?? 2)) {
+                        $updateData['status'] = WhatsAppMessage::STATUS_SENT;
+                    }
                     if (empty($message->message_id) || str_starts_with((string) $message->message_id, 'pend_media_')) {
                         $updateData['message_id'] = $data['messageId'];
                     }
@@ -448,7 +452,7 @@ class WhatsAppWebhookController extends Controller
             ]);
 
             $ids = $data['messageIds'] ?? [$data['messageId']];
-            $rank = ['sent' => 1, 'delivered' => 2, 'read' => 3];
+            $rank = ['failed' => 0, 'pending' => 1, 'queued' => 1, 'processing' => 1, 'retrying' => 1, 'sent' => 2, 'delivered' => 3, 'read' => 4];
             $tsColumn = $status === WhatsAppMessage::STATUS_READ ? 'read_at' : 'delivered_at';
             $eventName = $status === WhatsAppMessage::STATUS_READ ? 'message.read' : 'message.delivered';
 

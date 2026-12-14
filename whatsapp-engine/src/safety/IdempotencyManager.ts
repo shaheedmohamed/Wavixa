@@ -17,6 +17,7 @@ export interface IdempotencyRecord {
   state: IdempotencyState;
   messageId?: string;
   expiry: number;
+  updatedAt?: number;
 }
 
 export type AcquireResult =
@@ -24,13 +25,16 @@ export type AcquireResult =
   | { kind: 'duplicate'; record: IdempotencyRecord };
 
 export class IdempotencyManager {
+  private static readonly SENDING_STALE_MS = 10 * 60 * 1000;
   private cache: Map<string, IdempotencyRecord> = new Map();
   private ttlMs: number;
+  private persistPath: string | null;
   private dirty = false;
   private saveTimer: NodeJS.Timeout | null = null;
 
-  constructor(ttlMs: number = 24 * 60 * 60 * 1000) {
+  constructor(ttlMs: number = 24 * 60 * 60 * 1000, persistPath: string | null = path.join('data', 'idempotency.json')) {
     this.ttlMs = ttlMs;
+    this.persistPath = persistPath;
     this.load();
   }
 
@@ -38,13 +42,13 @@ export class IdempotencyManager {
   // process could then emit a SECOND stanza for a send that already went
   // out. Persisted to data/idempotency.json (same tmp+rename pattern as
   // WaClient's sentcache) so dedupe survives restarts.
-  private storeFile(): string {
-    return path.join('data', 'idempotency.json');
+  private storeFile(): string | null {
+    return this.persistPath;
   }
 
   private load(): void {
     const file = this.storeFile();
-    if (!fs.existsSync(file)) return;
+    if (!file || !fs.existsSync(file)) return;
     try {
       const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, IdempotencyRecord>;
       const now = Date.now();
@@ -62,6 +66,7 @@ export class IdempotencyManager {
   }
 
   private scheduleSave(): void {
+    if (!this.storeFile()) return;
     this.dirty = true;
     if (this.saveTimer) return;
     this.saveTimer = setTimeout(() => {
@@ -75,6 +80,7 @@ export class IdempotencyManager {
     if (!this.dirty) return;
     this.dirty = false;
     const file = this.storeFile();
+    if (!file) return;
     try {
       fs.mkdirSync(path.dirname(file), { recursive: true });
       const out: Record<string, IdempotencyRecord> = {};
@@ -90,11 +96,33 @@ export class IdempotencyManager {
     }
   }
 
+  private isStaleSending(rec: IdempotencyRecord, now: number): boolean {
+    if (rec.state !== 'sending') return false;
+    const startedAt = rec.updatedAt ?? rec.expiry - this.ttlMs;
+    return now - startedAt > IdempotencyManager.SENDING_STALE_MS;
+  }
+
+  /**
+   * Inspect current idempotency state without acquiring.
+   */
+  public get(sessionId: string, clientMessageId: string): IdempotencyRecord | null {
+    const key = `message:${sessionId}:${clientMessageId}`;
+    const now = Date.now();
+    const rec = this.cache.get(key);
+    if (!rec || rec.expiry <= now) return null;
+    if (this.isStaleSending(rec, now)) {
+      rec.state = 'failed';
+      rec.updatedAt = now;
+      this.scheduleSave();
+    }
+    return { ...rec };
+  }
+
   /**
    * Acquire idempotency key.
    * 'new' when the caller may proceed; 'duplicate' with the existing record
    * when a live record already covers this token. A record stuck on 'failed'
-   * is flipped back to 'sending' so the retry proceeds.
+   * (or stale 'sending' past 10m) is flipped back to 'sending' so the retry proceeds.
    */
   public acquire(sessionId: string, clientMessageId: string): AcquireResult {
     const key = `message:${sessionId}:${clientMessageId}`;
@@ -102,16 +130,17 @@ export class IdempotencyManager {
 
     const existing = this.cache.get(key);
     if (existing && existing.expiry > now) {
-      if (existing.state === 'failed') {
+      if (existing.state === 'failed' || this.isStaleSending(existing, now)) {
         existing.state = 'sending';
         existing.expiry = now + this.ttlMs;
+        existing.updatedAt = now;
         this.scheduleSave();
         return { kind: 'new' };
       }
       return { kind: 'duplicate', record: existing };
     }
 
-    this.cache.set(key, { state: 'sending', expiry: now + this.ttlMs });
+    this.cache.set(key, { state: 'sending', expiry: now + this.ttlMs, updatedAt: now });
     this.scheduleSave();
     return { kind: 'new' };
   }
@@ -124,6 +153,7 @@ export class IdempotencyManager {
       rec.state = 'sent';
       rec.messageId = messageId;
       rec.expiry = Date.now() + this.ttlMs;
+      rec.updatedAt = Date.now();
       this.scheduleSave();
     }
   }
@@ -134,6 +164,7 @@ export class IdempotencyManager {
     const rec = this.cache.get(key);
     if (rec && rec.state === 'sending') {
       rec.state = 'failed';
+      rec.updatedAt = Date.now();
       this.scheduleSave();
     }
   }

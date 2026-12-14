@@ -592,6 +592,30 @@ Route::middleware(['api', HandleCors::class])->group(function () {
             Route::get('/messages/{id}', [\App\Http\Controllers\PublicApi\PublicMetaWhatsAppController::class, 'messageStatus']);
         });
 
+        // «البياع» seller bot — per-store pages for vendor dashboards
+        // (SuqLive). The API key's bound phone selects the store's bot, so
+        // every account sees only its own data.
+        Route::prefix('seller-bot')->group(function () {
+            Route::get('/overview', [\App\Http\Controllers\PublicApi\PublicSellerBotController::class, 'overview']);
+            Route::get('/settings', [\App\Http\Controllers\PublicApi\PublicSellerBotController::class, 'showSettings']);
+            Route::put('/settings', [\App\Http\Controllers\PublicApi\PublicSellerBotController::class, 'updateSettings']);
+            Route::get('/conversations', [\App\Http\Controllers\PublicApi\PublicSellerBotController::class, 'conversations']);
+            Route::get('/conversations/{id}/messages', [\App\Http\Controllers\PublicApi\PublicSellerBotController::class, 'conversationMessages']);
+            Route::post('/conversations/{id}/pause', [\App\Http\Controllers\PublicApi\PublicSellerBotController::class, 'pauseConversation']);
+            Route::post('/conversations/{id}/resume', [\App\Http\Controllers\PublicApi\PublicSellerBotController::class, 'resumeConversation']);
+            Route::get('/orders', [\App\Http\Controllers\PublicApi\PublicSellerBotController::class, 'orders']);
+            Route::get('/order-confirmations', [\App\Http\Controllers\PublicApi\PublicSellerBotController::class, 'orderConfirmations']);
+            Route::get('/products', [\App\Http\Controllers\PublicApi\PublicSellerBotController::class, 'products']);
+            Route::post('/products/sync', [\App\Http\Controllers\PublicApi\PublicSellerBotController::class, 'syncProducts']);
+            Route::get('/knowledge', [\App\Http\Controllers\PublicApi\PublicSellerBotController::class, 'knowledge']);
+            Route::post('/knowledge', [\App\Http\Controllers\PublicApi\PublicSellerBotController::class, 'storeKnowledge']);
+            Route::put('/knowledge/{id}', [\App\Http\Controllers\PublicApi\PublicSellerBotController::class, 'updateKnowledge']);
+            Route::delete('/knowledge/{id}', [\App\Http\Controllers\PublicApi\PublicSellerBotController::class, 'destroyKnowledge']);
+            Route::get('/coach', [\App\Http\Controllers\PublicApi\PublicSellerBotController::class, 'coach']);
+            Route::post('/coach', [\App\Http\Controllers\PublicApi\PublicSellerBotController::class, 'coachSend']);
+            Route::get('/logs', [\App\Http\Controllers\PublicApi\PublicSellerBotController::class, 'logs']);
+        });
+
         // Public n8n API routes
         Route::prefix('n8n')->group(function () {
             Route::get('/status', [N8nApiController::class, 'account']);

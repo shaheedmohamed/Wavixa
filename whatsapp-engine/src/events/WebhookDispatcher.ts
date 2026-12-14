@@ -282,6 +282,7 @@ export class WebhookDispatcher {
         to: p.to,
         message: p.data.message,
         messageType: p.data.messageType || 'text',
+        ...(p.data.client_message_id ? { clientMessageId: p.data.client_message_id } : {}),
         ...(p.data.mediaUrl ? { mediaUrl: p.data.mediaUrl } : {}),
         ...(p.data.autoReply ? { autoReply: true } : {}),
         status: 'sent',
@@ -332,11 +333,28 @@ export class WebhookDispatcher {
     });
   }
 
+  // Multi-app fan-out: when target B returns 404 "Session not found" for a
+  // session owned by target A, suppress repeated high-frequency calls for 5m.
+  private readonly unownedTargetCache = new Map<string, number>();
+  private static readonly UNOWNED_TARGET_TTL_MS = 5 * 60 * 1000;
+
+  private clearUnownedCacheForSession(sessionId: string): void {
+    for (const key of this.unownedTargetCache.keys()) {
+      if (key.endsWith(`|${sessionId}`)) {
+        this.unownedTargetCache.delete(key);
+      }
+    }
+  }
+
   public async notifyLaravel(endpoint: string, payload: Record<string, any>): Promise<void> {
     const targets = [
       this.config.laravelBaseUrl,
       ...(this.config.extraLaravelBaseUrls || []),
     ];
+    const sid = payload?.userId ? String(payload.userId) : '';
+    if (sid && (endpoint === 'whatsapp/connected' || endpoint === 'whatsapp/qr-generated')) {
+      this.clearUnownedCacheForSession(sid);
+    }
     await Promise.all(targets.map((base) => this.notifyOne(base, endpoint, payload)));
   }
 
@@ -368,6 +386,19 @@ export class WebhookDispatcher {
   }
 
   private async notifyOne(base: string, endpoint: string, payload: Record<string, any>): Promise<void> {
+    const sid = payload?.userId ? String(payload.userId) : '';
+    const unownedKey = sid ? `${base}|${sid}` : '';
+    if (
+      unownedKey &&
+      endpoint !== 'whatsapp/connected' &&
+      endpoint !== 'whatsapp/qr-generated'
+    ) {
+      const suppressedUntil = this.unownedTargetCache.get(unownedKey);
+      if (suppressedUntil && suppressedUntil > Date.now()) {
+        return;
+      }
+    }
+
     const url = `${base.replace(/\/$/, '')}/${endpoint.replace(/^\//, '')}`;
     const bodyStr = JSON.stringify(payload);
 
@@ -393,11 +424,18 @@ export class WebhookDispatcher {
           },
           timeout: this.config.timeoutMs || 8000,
         });
+        if (unownedKey) this.unownedTargetCache.delete(unownedKey);
         logger.debug({ endpoint, url }, 'Successfully notified Laravel');
         return;
       } catch (err) {
         lastErr = err;
         const status = (err as any)?.response?.status as number | undefined;
+        const bodyMsg = String((err as any)?.response?.data?.message || '');
+        if (status === 404 && unownedKey && /session not found/i.test(bodyMsg)) {
+          this.unownedTargetCache.set(unownedKey, Date.now() + WebhookDispatcher.UNOWNED_TARGET_TTL_MS);
+          logger.debug({ endpoint, url, sessionId: sid }, 'Target Laravel does not own session — suppressed for 5m');
+          return;
+        }
         const retryable = !status || status >= 500;
         logger.warn(
           { endpoint, attempt, error: err instanceof Error ? err.message : String(err) },

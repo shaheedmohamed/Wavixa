@@ -588,9 +588,17 @@ class PublicMetaWhatsAppController extends Controller
     {
         $query = MetaTestTemplate::where('user_id', $userId);
 
-        return is_numeric($ref)
+        $template = is_numeric($ref)
             ? (clone $query)->find($ref) ?? (clone $query)->where('name', $ref)->first()
             : (clone $query)->where('name', $ref)->first();
+
+        // Deleted MARKETING templates were recreated as UTILITY under a "_u"
+        // suffix — Meta locks a deleted name's category for ~4 weeks.
+        if (!$template && is_string($ref) && !str_ends_with($ref, '_u')) {
+            $template = (clone $query)->where('name', $ref.'_u')->first();
+        }
+
+        return $template;
     }
 
     /**

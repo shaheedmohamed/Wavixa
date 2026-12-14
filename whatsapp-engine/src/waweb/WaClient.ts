@@ -179,6 +179,43 @@ export const bytesToCrockford = (buffer: Buffer): string => {
   return crockford.join('');
 };
 
+export const shouldIncludeDeviceIdentityForType = (type: string): boolean => type === 'pkmsg';
+
+export const shouldForceRetrySessionReplace = (isGroup: boolean, attempts: number): boolean =>
+  !isGroup || attempts >= 2;
+
+export function parseGroupParticipant(attrs: Record<string, unknown>): {
+  jid: string;
+  lid?: string;
+  pn?: string;
+  admin: boolean;
+  superadmin: boolean;
+} {
+  const rawJid = String(attrs.jid || '');
+  const decoded = jidDecode(rawJid);
+  const bare = decoded ? jidEncode(decoded.user, decoded.server) : rawJid.replace(/:\d+(?=@)/, '');
+  const rawLid = attrs.lid ? String(attrs.lid) : undefined;
+  const lidDecoded = rawLid ? jidDecode(rawLid) : undefined;
+  const lid = lidDecoded
+    ? jidEncode(lidDecoded.user, lidDecoded.server)
+    : bare.endsWith('@lid')
+      ? bare
+      : undefined;
+  const pn = attrs.phone_number
+    ? `${String(attrs.phone_number).replace(/\D/g, '')}@s.whatsapp.net`
+    : bare.endsWith('@s.whatsapp.net')
+      ? bare
+      : undefined;
+  const type = String(attrs.type || '');
+  return {
+    jid: bare,
+    lid,
+    pn,
+    admin: type === 'admin' || type === 'superadmin',
+    superadmin: type === 'superadmin',
+  };
+}
+
 /**
  * WaClient — a real WhatsApp Web multi-device client implementing the
  * live wire protocol: Noise_XX handshake, WABinary stanzas, QR pairing,
@@ -683,6 +720,22 @@ export class WaClient extends EventEmitter {
 
             const { message: unwrapped, fromMe, destinationJid, edited } =
               unwrapMessage(decoded);
+            // Forensic: attribute fromMe echoes to the originating linked
+            // device (`from`/`participant` carry <account>:<device> on MD
+            // fanout). Temporary — remove once the replay client is found.
+            if (fromMe) {
+              logger.info(
+                {
+                  msgId,
+                  from: node.attrs.from,
+                  participant: node.attrs.participant,
+                  recipient: node.attrs.recipient,
+                  senderPn: node.attrs.sender_pn,
+                  senderLid: node.attrs.sender_lid,
+                },
+                'fromMe echo stanza',
+              );
+            }
             if (unwrapped.audioMessage) {
               const am = unwrapped.audioMessage as Record<string, unknown>;
               logger.info(
@@ -1127,10 +1180,13 @@ export class WaClient extends EventEmitter {
       // device could not decrypt in the first place.
       await new SessionBuilder(this.signalStore, requesterJid).initOutgoing(bundle);
     } else {
-      // No key material attached — the device is telling us our session is
-      // stale without handing us the fix. Pull a fresh bundle from the
-      // server and overwrite the stored session (force=true), otherwise
-      // we'd resend with the same broken keys forever.
+      // No key material attached — for 1:1 retries or repeated group retries
+      // (attempts >= 2), pull a fresh bundle and replace the stored session.
+      // For a FIRST group retry without keys, the member usually just lacked
+      // our group SenderKey — force-replacing their healthy 1:1 session would
+      // break concurrent 1:1 DMs, so only initialize when missing.
+      const isGroupRetry = cached.destinationJid.endsWith('@g.us');
+      const forceReplace = shouldForceRetrySessionReplace(isGroupRetry, attempts);
       const result = await this.query({
         tag: 'iq',
         attrs: { xmlns: 'encrypt', type: 'get', to: S_WHATSAPP_NET },
@@ -1142,7 +1198,7 @@ export class WaClient extends EventEmitter {
           },
         ],
       });
-      await this.injectE2ESessions(result, true);
+      await this.injectE2ESessions(result, forceReplace);
       if (!this.signalStore.hasSession(requesterJid)) {
         logger.warn({ msgId, requesterJid }, 'retry receipt: session fetch yielded no usable bundle');
         return;
@@ -2857,31 +2913,7 @@ export class WaClient extends EventEmitter {
     }
 
     const participants = getBinaryNodeChildren(group, 'participant').map(
-      (p) => {
-        const rawJid = String(p.attrs.jid || '');
-        // Device-qualified jids (`user:device@server`) strip to the account
-        // form; `lid`/`phone_number` attrs carry the companion identity for
-        // LID-migrated members.
-        const bare = rawJid.split(':')[0]!;
-        const lid = p.attrs.lid
-          ? String(p.attrs.lid)
-          : bare.endsWith('@lid')
-            ? bare
-            : undefined;
-        const pn = p.attrs.phone_number
-          ? `${String(p.attrs.phone_number).replace(/\D/g, '')}@s.whatsapp.net`
-          : bare.endsWith('@s.whatsapp.net')
-            ? bare
-            : undefined;
-        const type = String(p.attrs.type || '');
-        return {
-          jid: bare,
-          lid,
-          pn,
-          admin: type === 'admin' || type === 'superadmin',
-          superadmin: type === 'superadmin',
-        };
-      },
+      (p) => parseGroupParticipant(p.attrs as Record<string, unknown>),
     );
 
     const meta = {
@@ -3578,11 +3610,7 @@ export class WaClient extends EventEmitter {
         const bytes = await this.encodeWAMessage(msg);
         const cipher = new SessionCipher(this.signalStore, deviceJid);
         const { type, body } = await cipher.encrypt(bytes);
-        // Always ride device-identity: a recipient whose session toward us
-        // went stale (device-id reuse across re-pairings) rejects the enc
-        // node outright — "Waiting for this message" — until it re-verifies
-        // our ADV identity, which it only sees on stanzas that carry it.
-        if (type === 'pkmsg' || type === 'msg') shouldIncludeDeviceIdentity = true;
+        if (shouldIncludeDeviceIdentityForType(type)) shouldIncludeDeviceIdentity = true;
         return {
           tag: 'to',
           attrs: { jid: deviceJid },
@@ -3989,6 +4017,11 @@ export class WaClient extends EventEmitter {
         );
         lastId = msgId;
         sent = true;
+        // One delivered copy is enough — LID and PN route to the same
+        // primary device. Trying the second target after a success just
+        // pays a doomed prekey fetch (LID-primary accounts publish no PN
+        // bundle → guaranteed "No sessions" warn storm, ~830/day).
+        break;
       } catch (e) {
         logger.warn({ target: primaryJid, err: e }, 'Peer data request to target failed');
       }

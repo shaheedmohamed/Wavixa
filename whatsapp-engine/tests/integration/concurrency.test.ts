@@ -61,7 +61,7 @@ describe('High-Concurrency Multi-Session & Multi-Worker Simulation', () => {
   });
 
   it('Concurrent idempotency requests handle duplicate bursts gracefully', async () => {
-    const manager = new IdempotencyManager(30000);
+    const manager = new IdempotencyManager(30000, null);
     const sessionId = 'session_burst_test';
     const messageToken = 'tx_token_fixed_123';
 
@@ -70,8 +70,8 @@ describe('High-Concurrency Multi-Session & Multi-Worker Simulation', () => {
       Array.from({ length: 50 }).map(() => Promise.resolve(manager.acquire(sessionId, messageToken))),
     );
 
-    const allowedCount = results.filter((r) => r === true).length;
-    const blockedCount = results.filter((r) => r === false).length;
+    const allowedCount = results.filter((r) => r.kind === 'new').length;
+    const blockedCount = results.filter((r) => r.kind === 'duplicate').length;
 
     expect(allowedCount).toBe(1); // exactly one execution allowed!
     expect(blockedCount).toBe(49); // 49 duplicate bursts blocked!

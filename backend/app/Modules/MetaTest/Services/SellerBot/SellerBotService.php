@@ -422,7 +422,7 @@ class SellerBotService
         $focusedProducts = array_slice(array_values($focusedProducts), 0, 5);
 
         // 4) Knowledge base: always load enabled policies/facts/tactics + matching faq/product.
-        $knowledge = $this->loadRelevantKnowledge($settings->user_id, $body . ' ' . collect($focusedProducts)->pluck('name')->implode(' '));
+        $knowledge = $this->loadRelevantKnowledge($settings, $body . ' ' . collect($focusedProducts)->pluck('name')->implode(' '));
 
         // 5) Detect governorate & pre-compute authoritative store quote block.
         $collected = $state->collected ?? [];
@@ -1486,7 +1486,7 @@ class SellerBotService
         $sent = $this->sendInteractive($session, $conversation, [
             'title' => 'تأكيد الطلب 🧾',
             'body' => $summary,
-            'footer' => 'متجر تريندات — تأكيد الطلب',
+            'footer' => 'متجر ' . $this->storeDisplayName($settings) . ' — تأكيد الطلب',
             'buttons' => [
                 ['id' => "sbot_confirm_{$order->id}", 'text' => 'تأكيد الطلب ✅'],
                 ['id' => "sbot_cancel_{$order->id}", 'text' => 'إلغاء الطلب ❌'],
@@ -1595,7 +1595,7 @@ class SellerBotService
             $settings,
             $session,
             $conversation,
-            "تم تأكيد طلبك يا {$name} ✅\n{$orderLine}\n{$totalLine}\nهنوصلك على: {$order->address}{$trackLine}\n\nشكراً لثقتك في تريندات 🌹"
+            "تم تأكيد طلبك يا {$name} ✅\n{$orderLine}\n{$totalLine}\nهنوصلك على: {$order->address}{$trackLine}\n\nشكراً لثقتك في {$this->storeDisplayName($settings)} 🌹"
         );
 
         $this->pushToOwner(
@@ -1658,7 +1658,7 @@ class SellerBotService
         $sent = $this->sendInteractive($session, $conversation, [
             'title' => 'توصية ليك 🎁',
             'body' => $body,
-            'footer' => 'متجر تريندات',
+            'footer' => 'متجر ' . $this->storeDisplayName($settings),
             'buttons' => $buttons,
         ], $settings->user_id);
 
@@ -1748,15 +1748,24 @@ class SellerBotService
     // Owner coaching — «اتكلم مع البياع وعلّمه»
     // ------------------------------------------------------------------
 
-    public function coach(User $owner, string $message): array
+    public function coach(User $owner, string $message, ?SellerBotSetting $settings = null): array
     {
+        $settings ??= SellerBotSetting::where('user_id', $owner->id)
+            ->orderByDesc('is_enabled')
+            ->orderByDesc('id')
+            ->first();
+        $phoneId = $settings?->phone_number_id;
+        $storeName = $settings ? $this->storeDisplayName($settings) : 'المتجر';
+
         SellerBotCoachMessage::create([
             'user_id' => $owner->id,
+            'phone_number_id' => $phoneId,
             'role' => 'owner',
             'content' => $message,
         ]);
 
         $history = SellerBotCoachMessage::where('user_id', $owner->id)
+            ->where('phone_number_id', $phoneId)
             ->orderByDesc('id')
             ->limit(16)
             ->get(['role', 'content'])
@@ -1764,6 +1773,7 @@ class SellerBotService
             ->values();
 
         $existing = SellerBotKnowledge::where('user_id', $owner->id)
+            ->where('phone_number_id', $phoneId)
             ->where('is_enabled', true)
             ->orderByDesc('id')
             ->limit(25)
@@ -1771,7 +1781,7 @@ class SellerBotService
             ->implode(' | ');
 
         $system = implode("\n\n", [
-            'أنت "البياع" — شاتبوت مبيعات لمتجر تريندات. دلوقتي المدير بيكلمك من لوحة التحكم عشان يعلّمك أو يديك معلومات تعتمد عليها مع العملاء.',
+            "أنت \"البياع\" — شاتبوت مبيعات لمتجر {$storeName}. دلوقتي المدير بيكلمك من لوحة التحكم عشان يعلّمك أو يديك معلومات تعتمد عليها مع العملاء.",
             'قواعدك: رد على المدير باختصار بالعامية المصرية. لو الرسالة فيها معلومة أو تعليمات أو سياسة أو حقيقة لازم تفتكرها في المحادثات الجاية — حطها في learn كعناصر مستقلة. لو مجرد سؤال أو كلام عادي سيب learn فاضية. متكررش معلومة موجودة بالفعل إلا لو اتعدلت.',
             'المعلومات المحفوظة حالياً (عناوين فقط): ' . ($existing ?: 'لا يوجد'),
             'أرجع JSON فقط بالشكل: {"reply": "ردك للمدير", "learn": [{"title": "عنوان قصير", "content": "المعلومة كاملة بالتفصيل", "kind": "fact|faq|policy|tactic|product"}]}',
@@ -1785,15 +1795,10 @@ class SellerBotService
             ];
         }
 
-        $ownerSettings = SellerBotSetting::where('user_id', $owner->id)
-            ->orderByDesc('is_enabled')
-            ->orderByDesc('id')
-            ->first();
-
         $raw = null;
         $aiError = null;
         try {
-            $result = $this->callAI($ownerSettings, $messages, 2000);
+            $result = $this->callAI($settings, $messages, 2000);
             $raw = $result['reply'];
             $parsed = $this->parseJson($raw);
         } catch (\Throwable $e) {
@@ -1818,7 +1823,7 @@ class SellerBotService
             }
             $kind = in_array($item['kind'] ?? '', SellerBotKnowledge::KINDS, true) ? $item['kind'] : 'fact';
             $entry = SellerBotKnowledge::updateOrCreate(
-                ['user_id' => $owner->id, 'title' => mb_substr($title, 0, 190)],
+                ['user_id' => $owner->id, 'phone_number_id' => $phoneId, 'title' => mb_substr($title, 0, 190)],
                 ['content' => $content, 'kind' => $kind, 'source' => 'coach', 'is_enabled' => true]
             );
             $learned[] = ['id' => $entry->id, 'title' => $entry->title];
@@ -1826,6 +1831,7 @@ class SellerBotService
 
         SellerBotCoachMessage::create([
             'user_id' => $owner->id,
+            'phone_number_id' => $phoneId,
             'role' => 'bot',
             'content' => $reply,
             'learned' => $learned ?: null,
@@ -2117,9 +2123,28 @@ class SellerBotService
     /**
      * Load core policy/fact/tactic knowledge entries always + matching faq/product.
      */
-    private function loadRelevantKnowledge(int $userId, string $text): array
+    /**
+     * Brand name for bot texts/prompts: the settings' store_name, else the
+     * phone's display_name, else the store slug. Replaces the old hardcoded
+     * «تريندات» so each store's bot brands itself.
+     */
+    public function storeDisplayName(SellerBotSetting $settings): string
     {
-        $all = SellerBotKnowledge::where('user_id', $userId)
+        $name = trim((string) ($settings->store_name ?? ''));
+        if ($name !== '') {
+            return $name;
+        }
+        $display = trim((string) optional($settings->phone)->display_name);
+        if ($display !== '') {
+            return $display;
+        }
+        return trim((string) $settings->store_slug) ?: 'المتجر';
+    }
+
+    private function loadRelevantKnowledge(SellerBotSetting $settings, string $text): array
+    {
+        $all = SellerBotKnowledge::where('user_id', $settings->user_id)
+            ->where('phone_number_id', $settings->phone_number_id)
             ->where('is_enabled', true)
             ->orderByDesc('updated_at')
             ->get(['id', 'kind', 'title', 'content']);
@@ -2756,7 +2781,7 @@ class SellerBotService
 
         $parts = [
             $persona !== '' ? $persona : implode("\n", [
-                'أنت "البياع" — موظف مبيعات ذكي ومحترف جداً لمتجر تريندات على واتساب.',
+                'أنت "البياع" — موظف مبيعات ذكي ومحترف جداً لمتجر ' . $this->storeDisplayName($settings) . ' على واتساب.',
                 'شخصيتك: مصري، ودود، محترم وراقي (استخدم «يا فندم» أو اسم العميل — ممنوع الألفاظ السوقية زي «يسطا» أو «يعم»)، واضح ومختصر زي بياع حقيقي. اكتب بالعامية المصرية الطبيعية، وقسّم ردك لسطور قصيرة سهلة القراءة — ممنوع تماماً رموز markdown زي ** أو __ أو ` أو ### أو - في البداية، وممنوع تماماً تكتب "*مساعد سوقلايف AI* ✦" في ردك لأن النظام بيضيفها تلقائياً.',
             ]),
             implode("\n", [

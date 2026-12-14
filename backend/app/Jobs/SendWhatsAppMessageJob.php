@@ -106,16 +106,44 @@ class SendWhatsAppMessageJob implements ShouldQueue
                 $this->release($delay);
                 return;
             }
+            if ($this->isTransient($e) && $this->attempts() < $this->tries) {
+                $this->release(min(120, $this->backoff * max(1, $this->attempts())));
+                return;
+            }
             $this->fail($e);
             return;
         } catch (\Throwable $e) {
-            // Real WhatsApp/connection errors or unexpected exceptions should not be retried endlessly.
-            // Mark the job as failed immediately; the failed() method handles the message status.
+            if ($this->isTransient($e) && $this->attempts() < $this->tries) {
+                $this->release(min(120, $this->backoff * max(1, $this->attempts())));
+                return;
+            }
             $this->fail($e);
             return;
         } finally {
             $lock->release();
         }
+    }
+
+    private function isTransient(\Throwable $e): bool
+    {
+        $m = $e->getMessage();
+        if (preg_match('/^ENGINE:(\d+):([A-Z0-9_]*):(.*)$/s', $m, $matches)) {
+            $status = (int) $matches[1];
+            $code = $matches[2];
+            if (in_array($code, ['NO_REACHABLE_DEVICES', 'ENCRYPT_FAILED', 'CONSENT_REJECTED', 'INVALID_INTERACTIVE', 'INVALID_DESTINATION'], true)) {
+                return false;
+            }
+            if (in_array($code, ['RATE_LIMITED', 'NOT_AUTHENTICATED', 'CONNECTION_LOST'], true) || in_array($status, [409, 429, 502, 503], true)) {
+                return true;
+            }
+            $m = $matches[3];
+        }
+        foreach (['not active', 'not connected', 'not live', 'cURL error 7', 'Failed to connect', 'Connection Closed', 'Stream Errored', 'Connection Terminated', 'Connection was lost', 'HTTP 429', 'HTTP 502', 'HTTP 503'] as $needle) {
+            if (mb_stripos($m, $needle) !== false) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -138,7 +166,15 @@ class SendWhatsAppMessageJob implements ShouldQueue
             throw new \Exception('تم تعليق الحساب مؤقتاً بسبب سلوك مرتبط بمخاطر عالية. يرجى مراجعة الدعم.');
         }
 
-        $to = $this->normalizePhone($message->to);
+        $convJid = $message->conversation_id
+            ? DB::table('whatsapp_conversations')->where('id', $message->conversation_id)->value('contact_jid')
+            : null;
+        $rawTo = (string) $message->to;
+        if (is_string($convJid) && str_ends_with($convJid, '@lid') && !str_contains($rawTo, '@')) {
+            $to = $convJid;
+        } else {
+            $to = $this->normalizePhone($rawTo);
+        }
 
         // Validate WhatsApp connection - use the session_id directly if available
         if ($message->session_id) {
@@ -173,17 +209,21 @@ class SendWhatsAppMessageJob implements ShouldQueue
             throw new \Exception('WhatsApp connection is not active');
         }
 
-        // Pre-verification filter: check if number is registered on WhatsApp
+        // Pre-verification filter: skip @lid contacts (not dialable phone numbers)
         try {
-            $checkResponse = $this->request(15)->post("{$serviceUrl}/api/whatsapp/check-number", [
-                'userId' => $nodeUserId,
-                'to' => $to,
-            ]);
+            $isPnDest = (!str_contains($to, '@') || str_ends_with($to, '@s.whatsapp.net'))
+                && !(is_string($convJid) && str_ends_with($convJid, '@lid'));
+            if ($isPnDest) {
+                $checkResponse = $this->request(15)->post("{$serviceUrl}/api/whatsapp/check-number", [
+                    'userId' => $nodeUserId,
+                    'to' => $to,
+                ]);
 
-            if ($checkResponse->successful()) {
-                $checkData = $checkResponse->json();
-                if (isset($checkData['registered']) && $checkData['registered'] === false) {
-                    throw new \Exception('الرقم غير مسجل على واتساب');
+                if ($checkResponse->successful()) {
+                    $checkData = $checkResponse->json();
+                    if (isset($checkData['registered']) && $checkData['registered'] === false) {
+                        throw new \Exception('الرقم غير مسجل على واتساب');
+                    }
                 }
             }
         } catch (\Exception $checkErr) {
@@ -633,7 +673,7 @@ class SendWhatsAppMessageJob implements ShouldQueue
             $phone = $to;
         }
 
-        $response = $this->request(30)->post("{$serviceUrl}/api/whatsapp/send-media", [
+        $response = $this->request(100)->post("{$serviceUrl}/api/whatsapp/send-media", [
             'userId' => $nodeUserId,
             'to' => $to,
             'type' => 'contact',
@@ -663,7 +703,7 @@ class SendWhatsAppMessageJob implements ShouldQueue
             $longitude = 0;
         }
 
-        $response = $this->request(30)->post("{$serviceUrl}/api/whatsapp/send-media", [
+        $response = $this->request(100)->post("{$serviceUrl}/api/whatsapp/send-media", [
             'userId' => $nodeUserId,
             'to' => $to,
             'type' => 'location',
@@ -685,18 +725,22 @@ class SendWhatsAppMessageJob implements ShouldQueue
     private function parseServiceResponse($response, string $type): array
     {
         if (!$response->successful()) {
-            // Same idempotency token mid-send elsewhere — retry and adopt
-            // rather than emitting a second stanza (anti-duplicate path).
-            if (($response->json()['code'] ?? '') === 'DUPLICATE_IN_FLIGHT') {
+            $errData = $response->json();
+            $code = is_array($errData) ? (string) ($errData['code'] ?? '') : '';
+            $msg = is_array($errData) ? (string) ($errData['message'] ?? '') : '';
+            if ($code === 'DUPLICATE_IN_FLIGHT') {
                 throw new \RuntimeException('THROTTLE:30');
             }
-            throw new \Exception("WhatsApp service returned HTTP {$response->status()}");
+            $summary = $msg !== '' ? $msg : ("HTTP {$response->status()}");
+            throw new \RuntimeException("ENGINE:{$response->status()}:{$code}:{$summary}");
         }
 
         $data = $response->json();
 
         if (!($data['success'] ?? false)) {
-            throw new \Exception($data['message'] ?? "Failed to send {$type} message");
+            $code = (string) ($data['code'] ?? 'SEND_FAILED');
+            $msg = (string) ($data['message'] ?? "Failed to send {$type} message");
+            throw new \RuntimeException("ENGINE:200:{$code}:{$msg}");
         }
 
         return $data;

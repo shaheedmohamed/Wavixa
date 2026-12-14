@@ -224,11 +224,23 @@ export class Session {
     this.startLeaseRenewal();
     this.cancelReconnectTimer();
     this.manualDisconnect = false;
-    if (this.stateMachine.getState() !== 'CONNECTING') {
+    const priorState = this.stateMachine.getState();
+    if (priorState !== 'CONNECTING') {
       this.stateMachine.transition('CONNECTING');
     }
 
     this.creds = this.credsStore.load(this.sessionId) ?? initAuthCreds();
+    if (this.creds.me) {
+      // A session that ended in LOGGED_OUT has server-invalidated creds —
+      // taking the "already paired" path just fails the handshake and
+      // returns no QR. If a stale creds file survived (queued write racing
+      // the delete), wipe it so this connect produces a fresh pairing QR.
+      const stored = await this.store.loadSession(this.sessionId).catch(() => null);
+      if (priorState === 'LOGGED_OUT' || stored?.state === 'LOGGED_OUT') {
+        this.credsStore.delete(this.sessionId);
+        this.creds = initAuthCreds();
+      }
+    }
     this.waClient = this.createClient(this.creds);
 
     await this.waClient.connect();
@@ -489,6 +501,9 @@ export class Session {
         this.stateMachine.transition('LOGGED_OUT');
       }
       this.credsStore.delete(this.sessionId);
+      // Drop the in-memory copy too — disconnect()'s saveSync would
+      // otherwise write the wiped credentials back to disk.
+      this.creds = null;
       await this.saveCurrentState();
       this.fireDisconnected(info.reason || 'logged_out', true);
       return;
