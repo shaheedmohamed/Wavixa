@@ -583,6 +583,7 @@ Route::middleware(['api', HandleCors::class])->group(function () {
         Route::prefix('meta')->group(function () {
             Route::get('/numbers', [\App\Http\Controllers\PublicApi\PublicMetaWhatsAppController::class, 'numbers']);
             Route::get('/templates', [\App\Http\Controllers\PublicApi\PublicMetaWhatsAppController::class, 'templates']);
+            Route::get('/usage', [\App\Http\Controllers\PublicApi\PublicMetaWhatsAppController::class, 'usage']);
             Route::post('/send-message', [\App\Http\Controllers\PublicApi\PublicMetaWhatsAppController::class, 'sendMessage']);
             Route::post('/send-template', [\App\Http\Controllers\PublicApi\PublicMetaWhatsAppController::class, 'sendTemplate']);
             Route::post('/send-bulk', [\App\Http\Controllers\PublicApi\PublicMetaWhatsAppController::class, 'sendBulk']);
@@ -597,6 +598,9 @@ Route::middleware(['api', HandleCors::class])->group(function () {
         // every account sees only its own data.
         Route::prefix('seller-bot')->group(function () {
             Route::get('/overview', [\App\Http\Controllers\PublicApi\PublicSellerBotController::class, 'overview']);
+            // WABA usage for the key-bound store — alias of /public/meta/usage
+            // so vendor dashboards living under /seller-bot don't cross-prefix.
+            Route::get('/usage', [\App\Http\Controllers\PublicApi\PublicMetaWhatsAppController::class, 'usage']);
             Route::get('/settings', [\App\Http\Controllers\PublicApi\PublicSellerBotController::class, 'showSettings']);
             Route::put('/settings', [\App\Http\Controllers\PublicApi\PublicSellerBotController::class, 'updateSettings']);
             Route::get('/conversations', [\App\Http\Controllers\PublicApi\PublicSellerBotController::class, 'conversations']);

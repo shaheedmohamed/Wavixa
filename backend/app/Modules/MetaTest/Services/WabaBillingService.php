@@ -213,6 +213,114 @@ class WabaBillingService
     }
 
     /**
+     * Per-category usage for an arbitrary UTC window, read live from
+     * Meta's pricing_analytics (the same feed syncSpend uses for the
+     * monthly total — granularity stays DAILY, MONTHLY rejects
+     * month-to-date windows). Powers the public /api/public/meta/usage
+     * endpoint; callers decide the fallback when it can't reach Meta.
+     */
+    public function usageBreakdown(MetaTestWaba $waba, Carbon $from, Carbon $to): array
+    {
+        $waba->loadMissing('connection');
+        $token = $waba->connection?->access_token;
+
+        if (empty($token)) {
+            return ['success' => false, 'error' => 'No access token stored for this WABA.'];
+        }
+
+        $client = new MetaTestGraphClient($waba->user_id);
+        $start = $from->copy()->utc()->startOfDay()->getTimestamp();
+        // Future ends are meaningless to Meta — clamp to now for
+        // current-month windows that run past today.
+        $end = min(
+            $to->copy()->utc()->endOfDay()->getTimestamp(),
+            Carbon::now('UTC')->getTimestamp()
+        );
+        // dimensions() is required — without it Meta returns one
+        // dimensionless total volume per day and no per-category rows.
+        $fields = "pricing_analytics.start({$start}).end({$end}).granularity(DAILY)"
+            . ".dimensions(['pricing_category','pricing_type'])";
+
+        try {
+            $data = $client->get("/{$waba->meta_waba_id}", ['fields' => $fields], $token);
+
+            $entries = $data['pricing_analytics']['data'] ?? [];
+            if (empty($entries) && !empty($data['pricing_analytics']['data_points'])) {
+                $entries = [$data['pricing_analytics']];
+            }
+
+            $buckets = [];
+            $hasCost = false;
+            foreach ((array) $entries as $entry) {
+                foreach ((array) ($entry['data_points'] ?? []) as $point) {
+                    if (!is_array($point)) {
+                        continue;
+                    }
+
+                    $cat = strtolower((string) ($point['pricing_category']
+                        ?? $point['conversation_category']
+                        ?? $point['category']
+                        ?? 'other'));
+                    $bucket = &$buckets[$cat];
+                    $bucket ??= ['name' => $cat, 'count' => 0, 'cost_usd' => 0.0];
+
+                    if (isset($point['volume']) && is_numeric($point['volume'])) {
+                        $bucket['count'] += (int) $point['volume'];
+                    } elseif (($point['metric_type'] ?? null) === 'volume' && is_numeric($point['value'] ?? null)) {
+                        $bucket['count'] += (int) $point['value'];
+                    }
+
+                    $cost = $this->pointCost($point);
+                    if ($cost !== null) {
+                        $bucket['cost_usd'] += $cost;
+                        $hasCost = true;
+                    }
+                }
+            }
+
+            foreach ($buckets as &$b) {
+                $b['cost_usd'] = round($b['cost_usd'], 4);
+            }
+            usort($buckets, fn ($a, $b) => $b['cost_usd'] <=> $a['cost_usd'] ?: $b['count'] <=> $a['count']);
+
+            return [
+                'success' => true,
+                // Meta omits "cost" entirely on some accounts (Tech Provider
+                // tier) — has_cost tells the caller it needs the local
+                // rate-card estimate instead.
+                'has_cost' => $hasCost,
+                'currency' => $waba->period_spend_currency ?: $waba->currency ?: 'USD',
+                'total_usd' => round(array_sum(array_column($buckets, 'cost_usd')), 4),
+                'categories' => array_values($buckets),
+            ];
+        } catch (\Throwable $e) {
+            Log::warning("WabaBilling: usage breakdown failed for waba {$waba->id}: {$e->getMessage()}");
+
+            return ['success' => false, 'error' => $e->getMessage()];
+        }
+    }
+
+    /**
+     * Normalize one pricing_analytics data point's cost — Meta returns it
+     * either flat ("cost": 0.52) or as an amount object.
+     */
+    private function pointCost(array $point): ?float
+    {
+        $cost = $point['cost'] ?? null;
+        if (is_numeric($cost)) {
+            return (float) $cost;
+        }
+        if (is_array($cost) && is_numeric($cost['amount'] ?? null)) {
+            return (float) $cost['amount'];
+        }
+        if (($point['metric_type'] ?? null) === 'cost' && is_numeric($point['value'] ?? null)) {
+            return (float) $point['value'];
+        }
+
+        return null;
+    }
+
+    /**
      * Attach the platform's shared line of credit to a customer WABA.
      * Only available once the business is granted a WHATSAPP_BUSINESS
      * extended credit line (META_CREDIT_LINE_ID) and a system-user token

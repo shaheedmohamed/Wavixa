@@ -179,6 +179,30 @@ Cross-account billing view + owner-set send limits for every onboarded WABA.
   convention — a `Foo.php` file must declare class `Foo`, or the command
   silently never registers (burned on `SyncWabaBillingCommand`).
 
+### Public WABA usage endpoint (2026-12-14)
+
+`GET /api/public/meta/usage` (+ alias `/api/public/seller-bot/usage`) —
+`PublicMetaWhatsAppController::usage`, X-API-Key auth, optional `?from=&to=`
+(Y-m-d, default current UTC month). WABA resolves the same way sends do:
+key-bound `meta_phone_number_id` → `?phone_number_id` → first active number
+(a BOUND key can never view a sibling WABA — bound phone wins over the param).
+
+- `WabaBillingService::usageBreakdown` calls `pricing_analytics` with
+  `dimensions(['pricing_category','pricing_type'])` — **without `dimensions`
+  Meta returns one dimensionless total per day** (everything lands in a
+  single bucket). Points carry UPPERCASE `pricing_type`/`pricing_category`
+  (`FREE_ENTRY_POINT`/`FREE_CUSTOMER_SERVICE`/`REGULAR`) — free-entry-point
+  conversations report under `SERVICE`, unlike webhook `pricing.category`
+  which says `referral_conversion`.
+- **Meta omits `cost` entirely on this Tech-Provider account** — verified
+  across all `meta_test_api_logs` pricing_analytics responses. The endpoint
+  therefore pairs Meta's authoritative `volume` (conversation counts) with
+  the local `billable × config('meta.pricing_rates')` estimate and marks
+  `source:"estimate"`; `source:"meta"` only if Meta ever emits real costs.
+- Local fallback can't reproduce conversation counts:
+  `meta_test_messages.conversation_id` is stamped only on
+  free-entry-point rows — don't rely on it for counting.
+
 ### MARKETING→UTILITY template swap (2026-12-14)
 
 The five suqlive WABA-70 templates (`staff_alert`, `reward_promo`,
@@ -190,6 +214,21 @@ resolveTemplate` falls back to `$name.'_u'` when the exact name misses, so
 external callers (suqlive backend via /api/public/meta/send-template) keep
 working unchanged. `message_template_status_update` webhook syncs approval
 status into `meta_test_templates` automatically.
+
+### Order-confirmation template fallback (2026-12-14)
+
+`/api/public/meta/send-order-confirmation` used to send interactive buttons
+only → every customer outside the 24h window failed ("نافذة الـ24 ساعة
+مغلقة" on suqlive's vendor orders page — nearly ALL of them). Now:
+window open → interactive card (free); closed → the WABA's approved
+`order_confirm` template (UTILITY, 4 body params: customer, ref, items,
+total) with per-send `payload` on each QUICK_REPLY button
+(`apiord_ok_<token>`/`apiord_no_<token>` — `orderConfirmComponents`).
+`handleOrderConfirmationTap` now also reads `button.payload` — template
+quick-reply taps arrive as `type:button`, NOT `interactive.button_reply`.
+?template= overrides the name for other stores. WABA 70 got its own
+`order_confirm` clone (template id 59, was PENDING at creation — webhook
+auto-flips it; phone-66-bound sends 400 until then).
 
 ### «البياع» seller bot on the Cloud API (ported from CRM 2026-12-07)
 

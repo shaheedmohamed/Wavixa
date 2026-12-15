@@ -10,12 +10,15 @@ use App\Modules\MetaTest\Models\MetaTestMessage;
 use App\Modules\MetaTest\Models\MetaTestOrderConfirmation;
 use App\Modules\MetaTest\Models\MetaTestPhoneNumber;
 use App\Modules\MetaTest\Models\MetaTestTemplate;
+use App\Modules\MetaTest\Models\MetaTestWaba;
 use App\Modules\MetaTest\Services\MetaTestMessagingService;
+use App\Modules\MetaTest\Services\WabaBillingService;
 use App\Services\PhoneNormalizer;
 use App\Services\SubscriptionService;
 use App\Services\UserReputationService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
@@ -28,10 +31,12 @@ use Illuminate\Support\Str;
 class PublicMetaWhatsAppController extends Controller
 {
     private SubscriptionService $subscriptionService;
+    private WabaBillingService $billing;
 
-    public function __construct(SubscriptionService $subscriptionService)
+    public function __construct(SubscriptionService $subscriptionService, WabaBillingService $billing)
     {
         $this->subscriptionService = $subscriptionService;
+        $this->billing = $billing;
     }
 
     private function getUser(Request $request)
@@ -386,10 +391,13 @@ class PublicMetaWhatsAppController extends Controller
 
     /**
      * Send the order-confirmation card — interactive «✅ تأكيد / ❌ إلغاء»
-     * buttons like the seller bot's card. The customer's tap is captured by
-     * the webhook, recorded on the confirmation row, and pushed to
+     * buttons like the seller bot's card while the 24h window is open, and
+     * the WABA's approved `order_confirm` template (4 body params: customer
+     * name, order ref, items line, total — quick-reply buttons carry the
+     * per-send apiord_* payloads) when it's closed, which is the common
+     * case for order confirmations. The customer's tap is captured by the
+     * webhook, recorded on the confirmation row, and pushed to
      * `callback_url` (HMAC-signed with the returned callback_secret).
-     * Requires an open 24h window (the customer must have messaged recently).
      */
     public function sendOrderConfirmation(Request $request): JsonResponse
     {
@@ -406,6 +414,7 @@ class PublicMetaWhatsAppController extends Controller
             'store_name' => 'nullable|string|max:50',
             'callback_url' => 'nullable|url|max:500',
             'phone_number_id' => 'sometimes',
+            'template' => 'sometimes|string|max:100',
         ]);
 
         return $this->guard($request, function ($user) use ($data, $request) {
@@ -450,18 +459,53 @@ class PublicMetaWhatsAppController extends Controller
             $messaging = (new MetaTestMessagingService($user->id))
                 ->setApiKeyId($request->attributes->get('api_key')?->id);
 
+            $windowOpen = $this->hasOpenServiceWindow($phone->id, $data['to']);
+            $template = $windowOpen ? null : $this->resolveOrderConfirmTemplate($user->id, $phone->waba_id, $data['template'] ?? null);
+
+            if (!$windowOpen && !$template) {
+                $confirmation->update(['status' => MetaTestOrderConfirmation::STATUS_FAILED]);
+
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Customer 24h window is closed and no approved order_confirm template exists on this WABA.',
+                ], 400);
+            }
+
             try {
-                $message = $messaging->sendInteractiveButtons($phone, $data['to'], [
-                    'title' => '🧾 تأكيد الطلب',
-                    'body' => implode("\n", $lines),
-                    'footer' => trim((string) ($data['store_name'] ?? '')) !== ''
-                        ? $data['store_name'] . ' — تأكيد الطلب'
-                        : 'تأكيد الطلب',
-                    'buttons' => [
-                        ['id' => 'apiord_ok_' . $confirmation->token, 'text' => '✅ تأكيد الطلب'],
-                        ['id' => 'apiord_no_' . $confirmation->token, 'text' => '❌ إلغاء الطلب'],
-                    ],
-                ]);
+                if ($windowOpen) {
+                    try {
+                        $message = $messaging->sendInteractiveButtons($phone, $data['to'], [
+                            'title' => '🧾 تأكيد الطلب',
+                            'body' => implode("\n", $lines),
+                            'footer' => trim((string) ($data['store_name'] ?? '')) !== ''
+                                ? $data['store_name'] . ' — تأكيد الطلب'
+                                : 'تأكيد الطلب',
+                            'buttons' => [
+                                ['id' => 'apiord_ok_' . $confirmation->token, 'text' => '✅ تأكيد الطلب'],
+                                ['id' => 'apiord_no_' . $confirmation->token, 'text' => '❌ إلغاء الطلب'],
+                            ],
+                        ]);
+                        $sentVia = 'interactive';
+                    } catch (\Throwable $e) {
+                        // Window slammed between the check and the send —
+                        // retry once through the template lane if there is one.
+                        $template ??= $this->resolveOrderConfirmTemplate($user->id, $phone->waba_id, $data['template'] ?? null);
+                        if (!$template || !$this->isWindowError($e)) {
+                            throw $e;
+                        }
+                        $message = $messaging->sendTemplateMessage(
+                            $phone, $data['to'], $template,
+                            $this->orderConfirmComponents($data, $confirmation, $template)
+                        );
+                        $sentVia = 'template';
+                    }
+                } else {
+                    $message = $messaging->sendTemplateMessage(
+                        $phone, $data['to'], $template,
+                        $this->orderConfirmComponents($data, $confirmation, $template)
+                    );
+                    $sentVia = 'template';
+                }
             } catch (\Throwable $e) {
                 $confirmation->update(['status' => MetaTestOrderConfirmation::STATUS_FAILED]);
                 throw $e;
@@ -480,6 +524,7 @@ class PublicMetaWhatsAppController extends Controller
                     'confirmation_id' => $confirmation->id,
                     'order_ref' => $confirmation->order_ref,
                     'status' => $confirmation->status,
+                    'sent_via' => $sentVia,
                     'message_id' => $message->id,
                     'meta_message_id' => $message->meta_message_id,
                     'to' => $message->to_phone,
@@ -518,6 +563,133 @@ class PublicMetaWhatsAppController extends Controller
                 'callback_sent_at' => $confirmation->callback_sent_at,
             ],
         ]);
+    }
+
+    /**
+     * Billable-usage breakdown for the WABA the API key resolves to — the
+     * same per-category spend shown on the admin /meta-wabas page.
+     * ?from=&to= are optional Y-m-d bounds (default: current UTC month).
+     * Data comes live from Meta's pricing_analytics; when Meta can't be
+     * reached (dead token, Graph outage) the response falls back to a
+     * local estimate off the webhook-stored pricing flags and marks
+     * source=estimate.
+     */
+    public function usage(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'from' => 'sometimes|date',
+            'to' => 'sometimes|date|after_or_equal:from',
+            'phone_number_id' => 'sometimes',
+        ]);
+
+        $user = $this->getUser($request);
+        $phone = $this->resolvePhoneNumber($user->id, $request->input('phone_number_id'), $request);
+        if (!$phone) {
+            return $this->noNumberResponse();
+        }
+
+        $waba = $phone->waba;
+        if (!$waba) {
+            return response()->json(['success' => false, 'message' => 'No WhatsApp Business Account is linked to this number.'], 404);
+        }
+
+        $from = isset($data['from']) ? Carbon::parse($data['from'], 'UTC') : Carbon::now('UTC')->startOfMonth();
+        $to = isset($data['to']) ? Carbon::parse($data['to'], 'UTC') : Carbon::now('UTC')->endOfMonth();
+
+        $meta = $this->billing->usageBreakdown($waba, $from, $to);
+        $local = $this->localUsageBreakdown($waba, $from, $to);
+
+        if ($meta['success'] && $meta['has_cost']) {
+            // Authoritative: Meta reported real billed costs.
+            $categories = $meta['categories'];
+            $source = 'meta';
+        } elseif ($meta['success']) {
+            // Meta reports volumes but no cost on this account (Tech
+            // Provider tier) — pair its authoritative conversation
+            // volumes with the local rate-card estimate.
+            $localByName = collect($local['categories'])->keyBy('name');
+            $categories = array_map(
+                fn ($c) => [
+                    'name' => $c['name'],
+                    'count' => $c['count'],
+                    'cost_usd' => $localByName[$c['name']]['cost_usd'] ?? 0.0,
+                ],
+                $meta['categories']
+            );
+            // A billable category Meta's analytics lagged on still shows
+            // its estimated cost rather than silently reading $0.
+            $metaNames = array_column($categories, 'name');
+            foreach ($local['categories'] as $c) {
+                if ($c['cost_usd'] > 0 && !in_array($c['name'], $metaNames, true)) {
+                    $categories[] = $c;
+                }
+            }
+            $source = 'estimate';
+        } else {
+            $categories = $local['categories'];
+            $source = 'estimate';
+        }
+
+        $totalUsd = round(array_sum(array_column($categories, 'cost_usd')), 4);
+
+        return response()->json([
+            'success' => true,
+            'data' => [
+                'currency' => $meta['currency'] ?? $local['currency'],
+                'period' => [
+                    'from' => $from->toDateString(),
+                    'to' => $to->toDateString(),
+                ],
+                'total_usd' => $totalUsd,
+                'categories' => $categories,
+                'source' => $source,
+                'waba' => [
+                    'id' => $waba->id,
+                    'meta_waba_id' => $waba->meta_waba_id,
+                    'name' => $waba->name,
+                    'phone_number_id' => $phone->id,
+                ],
+            ],
+        ]);
+    }
+
+    /**
+     * Local counterpart of the same breakdown, built from the pricing
+     * flags webhooks stamped on each outgoing message. Counts are
+     * message-level (Meta only reports conversation volume), costs use
+     * the configured rate card — the same math that feeds
+     * period_spend_estimate on the admin /meta-wabas page.
+     */
+    private function localUsageBreakdown(MetaTestWaba $waba, Carbon $from, Carbon $to): array
+    {
+        $phoneIds = $waba->phoneNumbers()->pluck('id');
+        $rates = config('meta.pricing_rates', []);
+
+        $rows = MetaTestMessage::whereIn('phone_number_id', $phoneIds)
+            ->where('direction', MetaTestMessage::DIRECTION_OUTGOING)
+            ->whereBetween('created_at', [$from->copy()->startOfDay(), $to->copy()->endOfDay()])
+            ->selectRaw('pricing_category, COUNT(*) as cnt, SUM(pricing_billable = 1) as billable')
+            ->groupBy('pricing_category')
+            ->get();
+
+        $categories = [];
+        foreach ($rows as $row) {
+            $cat = $row->pricing_category ? strtolower($row->pricing_category) : 'unpriced';
+            // Only billable rows open a charged conversation — the rest of
+            // the category's traffic is free-tier or free-window volume.
+            $cost = (int) $row->billable * (float) ($rates[str_replace('-', '_', $cat)] ?? 0);
+            if ($cat === 'unpriced' && (int) $row->billable === 0 && (int) $row->cnt === 0) {
+                continue;
+            }
+            $categories[] = ['name' => $cat, 'count' => (int) $row->cnt, 'cost_usd' => round($cost, 4)];
+        }
+
+        usort($categories, fn ($a, $b) => $b['cost_usd'] <=> $a['cost_usd'] ?: $b['count'] <=> $a['count']);
+
+        return [
+            'currency' => $waba->currency ?: 'USD',
+            'categories' => $categories,
+        ];
     }
 
     /**
@@ -599,6 +771,89 @@ class PublicMetaWhatsAppController extends Controller
         }
 
         return $template;
+    }
+
+    /**
+     * Find the approved confirmation template on the phone's own WABA —
+     * default name `order_confirm` (overridable via ?template=).
+     */
+    private function resolveOrderConfirmTemplate(int $userId, int $wabaId, ?string $ref): ?MetaTestTemplate
+    {
+        $name = trim((string) ($ref ?: 'order_confirm'));
+        $names = str_ends_with($name, '_u') ? [$name] : [$name, $name . '_u'];
+
+        $templates = MetaTestTemplate::where('user_id', $userId)
+            ->where('waba_id', $wabaId)
+            ->whereIn('name', $names)
+            ->where('status', MetaTestTemplate::STATUS_APPROVED)
+            ->get();
+
+        return $templates->firstWhere('name', $name) ?? $templates->first();
+    }
+
+    /**
+     * Template components for a confirmation send: body params in the
+     * template's positional order (customer, order ref, items, total —
+     * Meta rejects newline/tab/4+space chars and missing params), plus a
+     * `payload` per quick-reply button binding each tap back to this
+     * confirmation row via apiord_ok_<token> / apiord_no_<token>.
+     */
+    private function orderConfirmComponents(array $data, MetaTestOrderConfirmation $confirmation, MetaTestTemplate $template): array
+    {
+        $fmt = fn ($n) => rtrim(rtrim(number_format((float) $n, 2, '.', ''), '0'), '.');
+
+        $itemsSummary = collect($data['items'])
+            ->map(fn ($it) => trim((string) ($it['name'] ?? '')) . ' ×' . max(1, (int) ($it['qty'] ?? 1)))
+            ->implode(' + ');
+
+        $bodyValues = [
+            trim((string) ($data['customer_name'] ?? '')) !== '' ? $data['customer_name'] : 'عميلنا',
+            (string) $data['order_ref'],
+            $itemsSummary,
+            $fmt($data['total']),
+        ];
+
+        $bodyText = '';
+        foreach (($template->components ?? []) as $component) {
+            if (($component['type'] ?? '') === 'BODY') {
+                $bodyText = (string) ($component['text'] ?? '');
+                break;
+            }
+        }
+        preg_match_all('/\{\{\d+\}\}/', $bodyText, $m);
+        $varCount = max(1, count($m[0]));
+
+        $params = [];
+        for ($i = 0; $i < $varCount; $i++) {
+            $v = $bodyValues[$i] ?? '—';
+            $v = trim(preg_replace('/ {4,}/', '   ', preg_replace('/[\r\n\t]+/', ' ', (string) $v)));
+            $params[] = ['type' => 'text', 'text' => $v !== '' ? $v : '—'];
+        }
+
+        $components = [['type' => 'body', 'parameters' => $params]];
+
+        foreach (($template->components ?? []) as $component) {
+            if (($component['type'] ?? '') !== 'BUTTONS') {
+                continue;
+            }
+            foreach (array_values($component['buttons'] ?? []) as $i => $btn) {
+                if (($btn['type'] ?? '') !== 'QUICK_REPLY') {
+                    continue;
+                }
+                $components[] = [
+                    'type' => 'button',
+                    'sub_type' => 'quick_reply',
+                    'index' => (string) $i,
+                    'parameters' => [['type' => 'payload', 'payload' => match ($i) {
+                        0 => 'apiord_ok_' . $confirmation->token,
+                        1 => 'apiord_no_' . $confirmation->token,
+                        default => 'apiord_' . $i . '_' . $confirmation->token,
+                    }]],
+                ];
+            }
+        }
+
+        return $components;
     }
 
     /**

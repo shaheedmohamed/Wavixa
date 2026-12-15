@@ -280,6 +280,15 @@ class MetaTestWebhookService
         $p = is_array($message->raw_payload) ? $message->raw_payload : [];
         $reply = $p['interactive']['button_reply'] ?? $p['interactive']['list_reply'] ?? null;
         $id = is_array($reply) ? (string) ($reply['id'] ?? '') : '';
+        $replyText = is_array($reply) ? (string) ($reply['title'] ?? '') : '';
+
+        // Template quick-reply taps (closed-window confirmation sends)
+        // arrive as type=button carrying the per-send payload, not an
+        // interactive button_reply.
+        if ($id === '' && isset($p['button']['payload'])) {
+            $id = (string) $p['button']['payload'];
+            $replyText = (string) ($p['button']['text'] ?? '');
+        }
         if (!str_starts_with($id, 'apiord_')) {
             return false;
         }
@@ -295,7 +304,7 @@ class MetaTestWebhookService
         if ($confirmation) {
             $confirmation->update([
                 'status' => $action ?? $confirmation->status,
-                'reply_text' => (string) ($reply['title'] ?? ''),
+                'reply_text' => $replyText,
                 'responded_at' => now(),
             ]);
             if ($action !== null && $confirmation->callback_url) {
