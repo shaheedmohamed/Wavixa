@@ -5,9 +5,13 @@
     <div class="rounded-2xl border border-emerald-100 bg-gradient-to-l from-emerald-50/70 to-white p-5">
       <div class="flex items-start justify-between gap-4 flex-wrap">
         <div>
-          <h3 class="text-base font-black text-gray-900 flex items-center gap-2">
+          <h3 class="text-base font-black text-gray-900 flex items-center gap-2 flex-wrap">
             {{ isRTL ? 'منصة الشركاء — ربط أرقام عملائك على Meta الرسمي' : 'Partner Platform — onboard client numbers to official Meta' }}
             <span class="px-2 py-0.5 rounded-full bg-emerald-600 text-white text-[9px] font-black">Official ✓</span>
+            <a href="/partner-api-docs" target="_blank"
+              class="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-black transition-all">
+              📖 {{ isRTL ? 'توثيق API الشركاء' : 'Partner API Docs' }} ↗
+            </a>
           </h3>
           <p class="text-xs text-gray-500 font-bold mt-1 leading-relaxed">
             {{ isRTL

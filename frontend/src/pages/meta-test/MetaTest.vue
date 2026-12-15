@@ -51,11 +51,12 @@
               v-for="item in secondaryItems"
               :key="item.path"
               :to="item.path"
+              :target="item.external ? '_blank' : undefined"
               @click="moreOpen = false"
               class="block px-4 py-2 text-xs font-bold transition-colors"
               :class="isActive(item.path) ? 'text-indigo-700 bg-indigo-50/70' : 'text-gray-600 hover:bg-gray-50 hover:text-gray-900'"
             >
-              {{ t(item.key) }}
+              {{ t(item.key) }}<span v-if="item.external" class="text-[8px]"> ↗</span>
             </router-link>
           </div>
         </div>
@@ -87,12 +88,13 @@ const primaryNavItems = [
   { path: '/meta/campaigns', key: 'meta.nav.campaigns' },
   { path: '/meta/templates', key: 'meta.nav.templates' },
   { path: '/meta/phone-numbers', key: 'meta.nav.numbers' },
+  { path: '/meta/partner-onboarding', key: 'meta.nav.partner_onboarding' },
 ];
 
 const secondaryNavItems = [
   { path: '/meta/accounts', key: 'meta.nav.accounts' },
   { path: '/meta/messages', key: 'meta.nav.messages' },
-  { path: '/meta/partner-onboarding', key: 'meta.nav.partner_onboarding' },
+  { path: '/partner-api-docs', key: 'meta.nav.partner_api_docs', external: true },
 ];
 
 const moreOpen = ref(false);
