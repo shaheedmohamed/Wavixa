@@ -96,7 +96,12 @@
               </td>
               <td class="py-2.5 pe-3 text-gray-400 font-bold">{{ k.last_used_at ? new Date(k.last_used_at).toLocaleDateString() : '—' }}</td>
               <td class="py-2.5 text-end">
-                <button @click="askDelete(k)"
+                <span v-if="clientsOf(k.id) > 0"
+                  class="px-2.5 py-1 rounded-lg bg-gray-100 text-gray-400 text-[10px] font-black cursor-not-allowed"
+                  :title="isRTL ? 'عليه عملاء مسجلين — ميتمسحش، عطّله من صفحة المفاتيح' : 'Has registered clients — cannot delete, deactivate it instead'">
+                  🔒 {{ isRTL ? clientsOf(k.id) + ' عميل' : clientsOf(k.id) + ' clients' }}
+                </span>
+                <button v-else @click="askDelete(k)"
                   :class="['px-2.5 py-1 rounded-lg text-[10px] font-black transition-all',
                     confirmDeleteId === k.id ? 'bg-red-600 text-white' : 'bg-red-50 text-red-500 hover:bg-red-100']">
                   {{ confirmDeleteId === k.id ? (isRTL ? 'تأكيد المسح؟' : 'Confirm?') : (isRTL ? 'مسح' : 'Delete') }}
@@ -226,6 +231,7 @@ const statusLabel = (s) => ({
 }[s] || s);
 
 const sessionsOf = (keyId) => sessions.value.filter(s => s.key_prefix && keys.value.find(k => k.id === keyId)?.prefix === s.key_prefix).length;
+const clientsOf = (keyId) => sessions.value.filter(s => s.status === 'completed' && s.key_prefix && keys.value.find(k => k.id === keyId)?.prefix === s.key_prefix).length;
 
 async function loadAll() {
   loading.value = true;

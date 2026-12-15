@@ -336,6 +336,21 @@ class ApiKeysController extends Controller
             ->where('user_id', Auth::id())
             ->firstOrFail();
 
+        // A partner key that already onboarded client numbers can NOT be
+        // deleted — the clients' numbers are tagged with it. Deactivate
+        // instead so the audit trail + onboarded rows stay intact.
+        $hasClients = \App\Modules\MetaTest\Models\MetaOnboardingSession::where('api_key_id', $apiKey->id)
+                ->where('status', \App\Modules\MetaTest\Models\MetaOnboardingSession::STATUS_COMPLETED)
+                ->exists()
+            || \App\Modules\MetaTest\Models\MetaTestPhoneNumber::where('api_key_id', $apiKey->id)->exists();
+
+        if ($hasClients) {
+            return response()->json([
+                'success' => false,
+                'message' => 'هذا المفتاح عليه عملاء مسجلين — لا يمكن مسحه. عطّله بدلاً من ذلك.',
+            ], 422);
+        }
+
         $apiKey->delete();
 
         AuditLogger::log('api_key_deleted', 'api_key', $apiKey->id, 'API key deleted', ['name' => $apiKey->name]);
