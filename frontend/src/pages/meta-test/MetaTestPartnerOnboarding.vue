@@ -56,7 +56,10 @@
       <div v-if="createdKey" class="mt-4 rounded-xl bg-emerald-50 border border-emerald-200 p-4 space-y-3">
         <div class="flex items-center justify-between gap-2 flex-wrap">
           <p class="text-xs font-black text-emerald-800">{{ isRTL ? '✓ المفتاح اتعمل — انسخه دلوقتي، مش هيظهر تاني' : '✓ Key created — copy it now, it will not be shown again' }}</p>
-          <button @click="copy(createdKey)" class="px-3 py-1 rounded-lg bg-emerald-600 text-white text-[10px] font-black hover:bg-emerald-700">{{ isRTL ? 'نسخ المفتاح' : 'Copy key' }}</button>
+          <button @click="copy(createdKey, 'key')"
+            :class="['px-3 py-1 rounded-lg text-[10px] font-black transition-all', copied === 'key' ? 'bg-emerald-800 text-white' : 'bg-emerald-600 text-white hover:bg-emerald-700']">
+            {{ copied === 'key' ? (isRTL ? '✓ تم النسخ' : '✓ Copied') : (isRTL ? 'نسخ المفتاح' : 'Copy key') }}
+          </button>
         </div>
         <code dir="ltr" class="block bg-white border border-emerald-100 rounded-lg px-3 py-2 text-[11px] font-mono text-gray-700 break-all select-all">{{ createdKey }}</code>
         <pre dir="ltr" class="bg-gray-900 text-emerald-300 rounded-lg p-3 text-[10px] leading-relaxed overflow-x-auto">{{ curlSnippet }}</pre>
@@ -75,7 +78,8 @@
               <th class="text-start py-2 pe-3">{{ isRTL ? 'المفتاح' : 'Key' }}</th>
               <th class="text-start py-2 pe-3">{{ isRTL ? 'الحد' : 'Limit' }}</th>
               <th class="text-start py-2 pe-3">{{ isRTL ? 'الحالة' : 'Status' }}</th>
-              <th class="text-start py-2">{{ isRTL ? 'آخر استخدام' : 'Last used' }}</th>
+              <th class="text-start py-2 pe-3">{{ isRTL ? 'آخر استخدام' : 'Last used' }}</th>
+              <th class="text-end py-2"></th>
             </tr>
           </thead>
           <tbody>
@@ -90,7 +94,14 @@
                   {{ k.is_active ? (isRTL ? 'نشط' : 'Active') : (isRTL ? 'موقوف' : 'Off') }}
                 </span>
               </td>
-              <td class="py-2.5 text-gray-400 font-bold">{{ k.last_used_at ? new Date(k.last_used_at).toLocaleDateString() : '—' }}</td>
+              <td class="py-2.5 pe-3 text-gray-400 font-bold">{{ k.last_used_at ? new Date(k.last_used_at).toLocaleDateString() : '—' }}</td>
+              <td class="py-2.5 text-end">
+                <button @click="askDelete(k)"
+                  :class="['px-2.5 py-1 rounded-lg text-[10px] font-black transition-all',
+                    confirmDeleteId === k.id ? 'bg-red-600 text-white' : 'bg-red-50 text-red-500 hover:bg-red-100']">
+                  {{ confirmDeleteId === k.id ? (isRTL ? 'تأكيد المسح؟' : 'Confirm?') : (isRTL ? 'مسح' : 'Delete') }}
+                </button>
+              </td>
             </tr>
           </tbody>
         </table>
@@ -127,9 +138,9 @@
               <p v-if="s.spend.local_estimate > 0" class="text-[9px] font-bold text-gray-400" dir="ltr">~${{ s.spend.local_estimate.toFixed(4) }} {{ isRTL ? 'تقدير محلي' : 'local est.' }}</p>
             </div>
             <span :class="['px-2.5 py-1 rounded-full text-[10px] font-black', statusClass(s.status)]">{{ statusLabel(s.status) }}</span>
-            <button v-if="s.status === 'pending' && s.onboarding_url" @click="copy(s.onboarding_url)"
-              class="px-3 py-1 rounded-lg bg-indigo-50 text-indigo-700 text-[10px] font-black hover:bg-indigo-100">
-              {{ isRTL ? 'نسخ اللينك' : 'Copy link' }}
+            <button v-if="s.status === 'pending' && s.onboarding_url" @click="copy(s.onboarding_url, 'link-' + s.id)"
+              :class="['px-3 py-1 rounded-lg text-[10px] font-black transition-all', copied === 'link-' + s.id ? 'bg-emerald-100 text-emerald-700' : 'bg-indigo-50 text-indigo-700 hover:bg-indigo-100']">
+              {{ copied === 'link-' + s.id ? (isRTL ? '✓ تم النسخ' : '✓ Copied') : (isRTL ? 'نسخ اللينك' : 'Copy link') }}
             </button>
           </div>
         </div>
@@ -220,14 +231,34 @@ async function loadAll() {
   loading.value = true;
   try {
     const [k, s] = await Promise.all([
-      api.get('/api-keys'),
+      api.get('/api-keys?per_page=100'),
       api.get('/meta-test/partner-onboarding/sessions'),
     ]);
-    keys.value = k.data || [];
+    // /api-keys returns a paginator — rows live under data.data
+    keys.value = k.data?.data ?? (Array.isArray(k.data) ? k.data : []);
     sessions.value = s.data || [];
   } finally {
     loading.value = false;
   }
+}
+
+const confirmDeleteId = ref(null);
+let confirmTimer = null;
+
+async function askDelete(k) {
+  if (confirmDeleteId.value === k.id) {
+    confirmDeleteId.value = null;
+    try {
+      await api.delete(`/api-keys/${k.id}`);
+      await loadAll();
+    } catch (e) {
+      formError.value = e?.data?.message || (isRTL.value ? 'فشل مسح المفتاح' : 'Delete failed');
+    }
+    return;
+  }
+  confirmDeleteId.value = k.id;
+  clearTimeout(confirmTimer);
+  confirmTimer = setTimeout(() => { confirmDeleteId.value = null; }, 3000);
 }
 
 async function syncSpends() {
@@ -260,15 +291,29 @@ async function createKey() {
   }
 }
 
-function copy(text) {
-  navigator.clipboard.writeText(text).catch(() => {
+const copied = ref(null);
+let copyTimer = null;
+
+async function copy(text, id) {
+  let ok = false;
+  try {
+    await navigator.clipboard.writeText(text);
+    ok = true;
+  } catch {
+    // clipboard API can be blocked — fallback textarea execCommand
     const ta = document.createElement('textarea');
     ta.value = text;
+    ta.style.cssText = 'position:fixed;opacity:0';
     document.body.appendChild(ta);
     ta.select();
-    document.execCommand('copy');
+    try { ok = document.execCommand('copy'); } catch { ok = false; }
     ta.remove();
-  });
+  }
+  if (ok) {
+    copied.value = id;
+    clearTimeout(copyTimer);
+    copyTimer = setTimeout(() => { copied.value = null; }, 2000);
+  }
 }
 
 onMounted(loadAll);
