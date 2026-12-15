@@ -248,6 +248,10 @@ class MetaTestWebhookService
                     );
 
                     $this->updateCampaignRecipientStatus($status, $statusValue);
+
+                    if ($statusValue === MetaTestMessage::STATUS_FAILED && !empty($status['id'])) {
+                        $this->failPendingOrderConfirmation((string) $status['id']);
+                    }
                 }
             }
 
@@ -313,6 +317,39 @@ class MetaTestWebhookService
         }
 
         return true;
+    }
+
+    /**
+     * A send Meta rejects post-acceptance (billing errors like 131042,
+     * closed-window 131047) must not leave its order-confirmation row
+     * «pending» forever — the store keeps reporting «sent» while nothing
+     * ever arrived. Flip it to failed and fire the store callback.
+     */
+    protected function failPendingOrderConfirmation(string $wamid): void
+    {
+        try {
+            $confirmation = \App\Modules\MetaTest\Models\MetaTestOrderConfirmation::where('meta_message_id', $wamid)
+                ->where('status', \App\Modules\MetaTest\Models\MetaTestOrderConfirmation::STATUS_PENDING)
+                ->first();
+
+            if (!$confirmation) {
+                return;
+            }
+
+            $confirmation->update([
+                'status' => \App\Modules\MetaTest\Models\MetaTestOrderConfirmation::STATUS_FAILED,
+                'responded_at' => now(),
+            ]);
+
+            if ($confirmation->callback_url) {
+                \App\Jobs\SendMetaTestOrderConfirmationCallbackJob::dispatch($confirmation->id);
+            }
+        } catch (\Throwable $e) {
+            Log::warning('MetaTestWebhookService: order-confirmation failure propagation failed', [
+                'wamid' => $wamid,
+                'error' => $e->getMessage(),
+            ]);
+        }
     }
 
     /**

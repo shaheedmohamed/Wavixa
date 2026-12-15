@@ -301,6 +301,26 @@ quick-reply taps arrive as `type:button`, NOT `interactive.button_reply`.
 `order_confirm` clone (template id 59, was PENDING at creation — webhook
 auto-flips it; phone-66-bound sends 400 until then).
 
+**131042 phantom-«sent» bug (2026-12-15).** WABA 69 («سوق لايف»,
+phone_number_id 65 = suqlive's api_key-30 number) has NO billing/currency
+configured → Meta accepts the send (real wamid, API says sent) then the
+status webhook fails it ~50s later with `131042` — every `order_confirm`
+since the fallback shipped died this way while suqlive showed «تم
+الإرسال». The confirmation row then stayed `pending` forever (nothing
+propagated message→confirmation failures). Fixes shipped:
+`MetaTestWebhookService::failPendingOrderConfirmation` flips the row to
+`failed` + fires the store callback on any failed status, and
+`sendOrderConfirmation` now re-checks `payment_status` live
+(`syncPaymentStatus`) on the template path when stored status is `none`
+→ 400 `waba_billing_not_configured` instead of a phantom send. 34 stuck
+rows were backfilled failed + callbacks fired — suqlive's webhook
+currently 422s `status:failed` (their consumer only accepts
+confirmed|cancelled; their backend needs to handle it). Real fix = add a
+payment method on WABA `1810534183550273` in Billing Hub (business
+`1181912421672794`); sibling WABA 70 already bills fine — currency cannot
+be set via API (POST → error 3) and our credit-line attach needs
+META_CREDIT_LINE_ID + a system-user `business_management` scope we lack.
+
 ### «البياع» seller bot on the Cloud API (ported from CRM 2026-12-07)
 
 The Trendat sales bot lives in `app/Modules/MetaTest/` — same logic as

@@ -487,6 +487,27 @@ class PublicMetaWhatsAppController extends Controller
                 ], 400);
             }
 
+            if (!$windowOpen && $phone->waba?->payment_status === MetaTestWaba::PAYMENT_NONE) {
+                // Stored status says "no payment method" — re-check live once
+                // (the hourly sync lags behind a fresh billing fix). Still
+                // none → the template send deterministically dies ~50s later
+                // with Meta 131042, so fail fast with an actionable error
+                // instead of reporting a phantom «sent».
+                $fresh = $this->billing->syncPaymentStatus($phone->waba);
+                if (($fresh['status'] ?? null) === MetaTestWaba::PAYMENT_NONE) {
+                    $confirmation->update(['status' => MetaTestOrderConfirmation::STATUS_FAILED]);
+
+                    return response()->json([
+                        'success' => false,
+                        'message' => 'WhatsApp Business billing is not configured on this WABA (Meta error 131042). Add a payment method in Meta Billing Hub, then retry.',
+                        'data' => [
+                            'error_code' => 'waba_billing_not_configured',
+                            'billing_url' => 'https://business.facebook.com/billing_hub',
+                        ],
+                    ], 400);
+                }
+            }
+
             try {
                 if ($windowOpen) {
                     try {
