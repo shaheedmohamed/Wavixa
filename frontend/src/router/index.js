@@ -92,6 +92,7 @@ import MetaTestTemplates from '@/pages/meta-test/MetaTestTemplates.vue';
 import MetaTestCampaigns from '@/pages/meta-test/MetaTestCampaigns.vue';
 import MetaTestCampaignCreate from '@/pages/meta-test/MetaTestCampaignCreate.vue';
 import MetaTestCampaignShow from '@/pages/meta-test/MetaTestCampaignShow.vue';
+import MetaOnboard from '@/pages/MetaOnboard.vue';
 
 
 const routes = [
@@ -118,6 +119,14 @@ const routes = [
     name: 'VerifyEmail',
     component: VerifyEmail,
     meta: { requiresAuth: false, layout: 'auth' },
+  },
+  {
+    // Hosted Meta Embedded-Signup page for partner onboarding links —
+    // public by design; the uuid token in the URL is the credential.
+    path: '/onboard/meta/:token',
+    name: 'MetaOnboard',
+    component: MetaOnboard,
+    meta: { requiresAuth: false },
   },
   {
     path: '/dashboard',

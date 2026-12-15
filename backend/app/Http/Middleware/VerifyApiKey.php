@@ -113,11 +113,17 @@ class VerifyApiKey
         $path = $request->path();
 
         if (str_starts_with($path, 'api/public/meta/')) {
+            $sub = substr($path, strlen('api/public/meta/'));
+
+            // Partner onboarding endpoints need the dedicated scope on every
+            // method — a partner key should not also need meta.read/send.
+            if (str_starts_with($sub, 'onboarding-sessions')) {
+                return 'meta.onboard';
+            }
+
             if ($request->isMethod('GET')) {
                 return 'meta.read';
             }
-
-            $sub = substr($path, strlen('api/public/meta/'));
 
             return match (true) {
                 str_starts_with($sub, 'send-bulk') => 'meta.campaigns',

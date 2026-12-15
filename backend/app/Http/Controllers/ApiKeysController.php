@@ -71,6 +71,8 @@ class ApiKeysController extends Controller
             ],
             'allow_remote_pairing' => 'sometimes|boolean',
             'remote_pairing_limit' => 'sometimes|integer|min:1|max:100',
+            'allow_meta_onboarding' => 'sometimes|boolean',
+            'meta_onboarding_limit' => 'sometimes|integer|min:1|max:500',
             'webhook_url' => 'nullable|url:http,https|max:500',
             'webhook_events' => 'nullable|array',
             'webhook_events.*' => 'in:' . implode(',', ApiKey::WEBHOOK_EVENTS),
@@ -113,6 +115,8 @@ class ApiKeysController extends Controller
             'meta_phone_number_id' => $metaPhoneId,
             'allow_remote_pairing' => $metaPhoneId ? false : $request->boolean('allow_remote_pairing', false),
             'remote_pairing_limit' => $request->input('remote_pairing_limit', 1),
+            'allow_meta_onboarding' => $request->boolean('allow_meta_onboarding', false),
+            'meta_onboarding_limit' => $request->input('meta_onboarding_limit', 3),
             'name' => $request->input('name'),
             'key' => $key,
             'prefix' => $prefix,
@@ -214,6 +218,8 @@ class ApiKeysController extends Controller
             ],
             'allow_remote_pairing' => 'sometimes|boolean',
             'remote_pairing_limit' => 'sometimes|integer|min:1|max:100',
+            'allow_meta_onboarding' => 'sometimes|boolean',
+            'meta_onboarding_limit' => 'sometimes|integer|min:1|max:500',
             'webhook_url' => 'nullable|url:http,https|max:500',
             'webhook_events' => 'nullable|array',
             'webhook_events.*' => 'in:' . implode(',', ApiKey::WEBHOOK_EVENTS),
@@ -278,6 +284,12 @@ class ApiKeysController extends Controller
         }
         if ($request->has('remote_pairing_limit')) {
             $updateData['remote_pairing_limit'] = $request->input('remote_pairing_limit');
+        }
+        if ($request->has('allow_meta_onboarding')) {
+            $updateData['allow_meta_onboarding'] = $request->boolean('allow_meta_onboarding');
+        }
+        if ($request->has('meta_onboarding_limit')) {
+            $updateData['meta_onboarding_limit'] = $request->input('meta_onboarding_limit');
         }
         if ($request->has('permissions')) {
             $updateData['permissions'] = $request->input('permissions');

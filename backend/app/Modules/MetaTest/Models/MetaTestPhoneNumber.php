@@ -16,6 +16,7 @@ class MetaTestPhoneNumber extends Model
 
     protected $fillable = [
         'user_id',
+        'api_key_id',
         'waba_id',
         'meta_phone_number_id',
         'phone_number',

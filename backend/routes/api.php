@@ -595,6 +595,13 @@ Route::middleware(['api', HandleCors::class])->group(function () {
             Route::get('/order-confirmation/{ref}', [\App\Http\Controllers\PublicApi\PublicMetaWhatsAppController::class, 'orderConfirmationStatus']);
             Route::get('/campaigns/{id}', [\App\Http\Controllers\PublicApi\PublicMetaWhatsAppController::class, 'campaignStatus']);
             Route::get('/messages/{id}', [\App\Http\Controllers\PublicApi\PublicMetaWhatsAppController::class, 'messageStatus']);
+
+            // Partner onboarding — mint hosted Embedded-Signup links for
+            // client numbers (requires allow_meta_onboarding + meta.onboard).
+            Route::post('/onboarding-sessions', [\App\Http\Controllers\PublicApi\PublicMetaOnboardingController::class, 'createSession']);
+            Route::get('/onboarding-sessions', [\App\Http\Controllers\PublicApi\PublicMetaOnboardingController::class, 'listSessions']);
+            Route::get('/onboarding-sessions/{id}', [\App\Http\Controllers\PublicApi\PublicMetaOnboardingController::class, 'sessionStatus']);
+            Route::delete('/onboarding-sessions/{id}', [\App\Http\Controllers\PublicApi\PublicMetaOnboardingController::class, 'cancelSession']);
         });
 
         // «البياع» seller bot — per-store pages for vendor dashboards
@@ -692,6 +699,14 @@ Route::middleware(['api', HandleCors::class])->group(function () {
             Route::get('/pairing-sessions/{id}', [PublicWhatsAppController::class, 'pairingStatus']);
             Route::delete('/pairing-sessions/{id}', [PublicWhatsAppController::class, 'deletePairingSession']);
         });
+    });
+
+    // Hosted Meta Embedded-Signup endpoints for partner onboarding links.
+    // NO API key — the uuid token in the URL is the credential. Strictly
+    // throttled; only serves signup config + accepts the signup result.
+    Route::middleware(['throttle:60,1'])->prefix('public/meta-onboard')->group(function () {
+        Route::get('/{token}', [\App\Http\Controllers\PublicApi\PublicMetaOnboardingController::class, 'onboardConfig']);
+        Route::post('/{token}/complete', [\App\Http\Controllers\PublicApi\PublicMetaOnboardingController::class, 'onboardComplete']);
     });
 });
 

@@ -4,6 +4,7 @@ use App\Modules\MetaTest\Controllers\MetaTestAccountController;
 use App\Modules\MetaTest\Controllers\MetaTestCampaignController;
 use App\Modules\MetaTest\Controllers\MetaTestChatController;
 use App\Modules\MetaTest\Controllers\MetaTestConnectController;
+use App\Modules\MetaTest\Controllers\MetaTestPartnerController;
 use App\Modules\MetaTest\Controllers\MetaTestDashboardController;
 use App\Modules\MetaTest\Controllers\MetaTestLogController;
 use App\Modules\MetaTest\Controllers\MetaTestMessageController;
@@ -100,6 +101,9 @@ Route::middleware(['meta-test', 'auth:sanctum'])
             Route::post('/{id}/launch', [MetaTestCampaignController::class, 'launch']);
             Route::post('/{id}/pause', [MetaTestCampaignController::class, 'pause']);
         });
+
+        // Partner onboarding — sessions minted by this user's API keys
+        Route::get('/partner-onboarding/sessions', [MetaTestPartnerController::class, 'sessions']);
 
         // Messages / inbox
         Route::get('/messages', [MetaTestMessageController::class, 'index']);

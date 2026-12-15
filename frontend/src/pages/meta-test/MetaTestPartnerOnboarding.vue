@@ -1,17 +1,245 @@
 <template>
-  <div class="max-w-3xl mx-auto py-10 px-4">
-    <div class="bg-white border border-gray-100 rounded-3xl p-8 text-center shadow-2xs">
-      <div class="w-14 h-14 mx-auto rounded-2xl bg-emerald-50 text-emerald-600 flex items-center justify-center text-2xl font-black mb-4">✓</div>
-      <h2 class="text-xl font-black text-gray-900 mb-2">{{ isRTL ? 'منصة الشركاء — Meta الرسمي' : 'Partner Platform — Official Meta' }}</h2>
-      <p class="text-sm text-gray-500 font-bold leading-relaxed">
-        {{ isRTL
-          ? 'نظام ربط الشركاء بأرقام عملائهم على واتساب الرسمي عبر API — قيد التفعيل حالياً.'
-          : 'Partner API onboarding for official WhatsApp numbers — being enabled right now.' }}
+  <div class="space-y-6" :dir="isRTL ? 'rtl' : 'ltr'">
+
+    <!-- Explainer -->
+    <div class="rounded-2xl border border-emerald-100 bg-gradient-to-l from-emerald-50/70 to-white p-5">
+      <div class="flex items-start justify-between gap-4 flex-wrap">
+        <div>
+          <h3 class="text-base font-black text-gray-900 flex items-center gap-2">
+            {{ isRTL ? 'منصة الشركاء — ربط أرقام عملائك على Meta الرسمي' : 'Partner Platform — onboard client numbers to official Meta' }}
+            <span class="px-2 py-0.5 rounded-full bg-emerald-600 text-white text-[9px] font-black">Official ✓</span>
+          </h3>
+          <p class="text-xs text-gray-500 font-bold mt-1 leading-relaxed">
+            {{ isRTL
+              ? 'أنشئ مفتاح API للشراكة، اطلب رابط ربط لكل عميل، العميل يفتحه ويسجّل رقمه عبر Meta Embedded Signup الرسمي — والرقم يظهر في حسابك وتتحكم فيه من الـ API.'
+              : 'Create a partner API key, mint a connect link per client, the client opens it and registers their number through official Meta Embedded Signup — the number lands on your account and you control it via the API.' }}
+          </p>
+        </div>
+      </div>
+      <div class="mt-4 grid grid-cols-1 md:grid-cols-3 gap-2.5">
+        <div v-for="(s, i) in steps" :key="i" class="bg-white rounded-xl border border-emerald-100/80 p-3 flex items-start gap-2.5">
+          <span class="w-6 h-6 shrink-0 rounded-lg bg-emerald-600 text-white flex items-center justify-center text-[11px] font-black">{{ i + 1 }}</span>
+          <div>
+            <p class="text-xs font-black text-gray-800">{{ s.t }}</p>
+            <p class="text-[10px] font-bold text-gray-400 mt-0.5 leading-relaxed">{{ s.d }}</p>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Create partner key -->
+    <div class="rounded-2xl border border-gray-100 p-5">
+      <h4 class="text-sm font-black text-gray-900 mb-3">{{ isRTL ? 'إنشاء مفتاح شراكة جديد' : 'Create a new partner key' }}</h4>
+      <form @submit.prevent="createKey" class="grid grid-cols-1 md:grid-cols-4 gap-3 items-end">
+        <div class="md:col-span-2">
+          <label class="block text-[10px] font-black text-gray-400 uppercase tracking-widest mb-1">{{ isRTL ? 'اسم المفتاح' : 'Key name' }}</label>
+          <input v-model="form.name" required maxlength="80" :placeholder="isRTL ? 'مثال: شراكة منصة X' : 'e.g. Platform X partnership'"
+            class="w-full bg-gray-50 border border-gray-100 rounded-xl px-4 py-2.5 text-sm font-bold focus:bg-white focus:border-emerald-300 outline-none transition-all" />
+        </div>
+        <div>
+          <label class="block text-[10px] font-black text-gray-400 uppercase tracking-widest mb-1">{{ isRTL ? 'أقصى عدد أرقام' : 'Max numbers' }}</label>
+          <input v-model.number="form.limit" type="number" min="1" max="500" required
+            class="w-full bg-gray-50 border border-gray-100 rounded-xl px-4 py-2.5 text-sm font-bold focus:bg-white focus:border-emerald-300 outline-none transition-all" />
+        </div>
+        <button type="submit" :disabled="creating"
+          class="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-black transition-all disabled:opacity-50">
+          {{ creating ? '…' : (isRTL ? 'إنشاء المفتاح' : 'Create key') }}
+        </button>
+      </form>
+      <p v-if="formError" class="mt-2 text-xs font-bold text-red-500">{{ formError }}</p>
+
+      <!-- Newly created key (shown once) -->
+      <div v-if="createdKey" class="mt-4 rounded-xl bg-emerald-50 border border-emerald-200 p-4 space-y-3">
+        <div class="flex items-center justify-between gap-2 flex-wrap">
+          <p class="text-xs font-black text-emerald-800">{{ isRTL ? '✓ المفتاح اتعمل — انسخه دلوقتي، مش هيظهر تاني' : '✓ Key created — copy it now, it will not be shown again' }}</p>
+          <button @click="copy(createdKey)" class="px-3 py-1 rounded-lg bg-emerald-600 text-white text-[10px] font-black hover:bg-emerald-700">{{ isRTL ? 'نسخ المفتاح' : 'Copy key' }}</button>
+        </div>
+        <code dir="ltr" class="block bg-white border border-emerald-100 rounded-lg px-3 py-2 text-[11px] font-mono text-gray-700 break-all select-all">{{ createdKey }}</code>
+        <pre dir="ltr" class="bg-gray-900 text-emerald-300 rounded-lg p-3 text-[10px] leading-relaxed overflow-x-auto">{{ curlSnippet }}</pre>
+      </div>
+    </div>
+
+    <!-- Partner keys -->
+    <div class="rounded-2xl border border-gray-100 p-5">
+      <h4 class="text-sm font-black text-gray-900 mb-3">{{ isRTL ? 'مفاتيح الشراكة' : 'Partner keys' }} <span class="text-gray-400">({{ partnerKeys.length }})</span></h4>
+      <div v-if="loading" class="py-6 text-center text-xs font-bold text-gray-400">…</div>
+      <div v-else-if="!partnerKeys.length" class="py-6 text-center text-xs font-bold text-gray-400">{{ isRTL ? 'لسه مفيش مفاتيح شراكة — أنشئ واحد فوق.' : 'No partner keys yet — create one above.' }}</div>
+      <div v-else class="overflow-x-auto">
+        <table class="w-full text-xs">
+          <thead>
+            <tr class="text-gray-400 font-black border-b border-gray-100">
+              <th class="text-start py-2 pe-3">{{ isRTL ? 'المفتاح' : 'Key' }}</th>
+              <th class="text-start py-2 pe-3">{{ isRTL ? 'الحد' : 'Limit' }}</th>
+              <th class="text-start py-2 pe-3">{{ isRTL ? 'الحالة' : 'Status' }}</th>
+              <th class="text-start py-2">{{ isRTL ? 'آخر استخدام' : 'Last used' }}</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="k in partnerKeys" :key="k.id" class="border-b border-gray-50">
+              <td class="py-2.5 pe-3">
+                <p class="font-black text-gray-800">{{ k.name }}</p>
+                <p class="font-mono text-[10px] text-gray-400" dir="ltr">{{ k.prefix }}…</p>
+              </td>
+              <td class="py-2.5 pe-3 font-bold">{{ sessionsOf(k.id) }} / {{ k.meta_onboarding_limit }}</td>
+              <td class="py-2.5 pe-3">
+                <span :class="['px-2 py-0.5 rounded-full text-[9px] font-black', k.is_active ? 'bg-emerald-50 text-emerald-700' : 'bg-gray-100 text-gray-500']">
+                  {{ k.is_active ? (isRTL ? 'نشط' : 'Active') : (isRTL ? 'موقوف' : 'Off') }}
+                </span>
+              </td>
+              <td class="py-2.5 text-gray-400 font-bold">{{ k.last_used_at ? new Date(k.last_used_at).toLocaleDateString() : '—' }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Onboarding sessions -->
+    <div class="rounded-2xl border border-gray-100 p-5">
+      <div class="flex items-center justify-between mb-3">
+        <h4 class="text-sm font-black text-gray-900">{{ isRTL ? 'جلسات ربط العملاء' : 'Client onboarding sessions' }} <span class="text-gray-400">({{ sessions.length }})</span></h4>
+        <button @click="loadAll" class="text-[10px] font-black text-emerald-700 hover:underline">{{ isRTL ? 'تحديث' : 'Refresh' }}</button>
+      </div>
+      <div v-if="loading" class="py-6 text-center text-xs font-bold text-gray-400">…</div>
+      <div v-else-if="!sessions.length" class="py-6 text-center text-xs font-bold text-gray-400">{{ isRTL ? 'مفيش جلسات لسه — الشريك بيبدأها عبر الـ API.' : 'No sessions yet — partners start them via the API.' }}</div>
+      <div v-else class="space-y-2">
+        <div v-for="s in sessions" :key="s.id" class="flex items-center justify-between gap-3 rounded-xl border border-gray-100 px-4 py-3 flex-wrap">
+          <div class="min-w-0">
+            <p class="text-xs font-black text-gray-800 truncate">{{ s.label || (isRTL ? 'عميل بدون اسم' : 'Unnamed client') }}</p>
+            <p class="text-[10px] font-bold text-gray-400" dir="ltr">{{ s.key_name }} · {{ new Date(s.created_at).toLocaleString() }}</p>
+            <p v-if="s.display_number" class="text-[11px] font-black text-emerald-600 mt-0.5" dir="ltr">+{{ s.display_number }}</p>
+          </div>
+          <div class="flex items-center gap-2 shrink-0">
+            <span :class="['px-2.5 py-1 rounded-full text-[10px] font-black', statusClass(s.status)]">{{ statusLabel(s.status) }}</span>
+            <button v-if="s.status === 'pending' && s.onboarding_url" @click="copy(s.onboarding_url)"
+              class="px-3 py-1 rounded-lg bg-indigo-50 text-indigo-700 text-[10px] font-black hover:bg-indigo-100">
+              {{ isRTL ? 'نسخ اللينك' : 'Copy link' }}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Partner quick-start -->
+    <div class="rounded-2xl border border-gray-100 p-5">
+      <h4 class="text-sm font-black text-gray-900 mb-2">{{ isRTL ? 'الربط للمطورين — 3 استدعاءات' : 'Developer quick-start — 3 calls' }}</h4>
+      <pre dir="ltr" class="bg-gray-900 text-emerald-300 rounded-xl p-4 text-[11px] leading-relaxed overflow-x-auto">{{ docsSnippet }}</pre>
+      <p class="mt-2 text-[10px] font-bold text-gray-400">
+        {{ isRTL ? 'التوثيق الكامل في صفحة' : 'Full reference lives in' }} <a href="/api-docs" class="text-indigo-600 font-black">/api-docs</a>
       </p>
     </div>
   </div>
 </template>
 
 <script setup>
+import { ref, computed, onMounted } from 'vue';
+import api from '@/services/api';
 import { isRTL } from '@/i18n';
+
+const loading = ref(false);
+const creating = ref(false);
+const formError = ref(null);
+const keys = ref([]);
+const sessions = ref([]);
+const createdKey = ref(null);
+const form = ref({ name: '', limit: 3 });
+
+const partnerKeys = computed(() => keys.value.filter(k => k.allow_meta_onboarding));
+
+const steps = computed(() => isRTL.value ? [
+  { t: 'مفتاح شراكة', d: 'مفتاح API بصلاحية meta.onboard وحد أقصى للأرقام' },
+  { t: 'رابط ربط لكل عميل', d: 'POST /onboarding-sessions → onboarding_url' },
+  { t: 'العميل يسجّل على Meta', d: 'يفتح اللينك، يسجل برسمي، والرقم يظهر في حسابك' },
+] : [
+  { t: 'Partner key', d: 'API key with meta.onboard scope + number cap' },
+  { t: 'Connect link per client', d: 'POST /onboarding-sessions → onboarding_url' },
+  { t: 'Client signs up on Meta', d: 'Opens the link, registers officially, number lands on your account' },
+]);
+
+const base = computed(() => `${location.origin}/api`);
+
+const curlSnippet = computed(() => `curl -X POST ${base.value}/public/meta/onboarding-sessions \\
+  -H "X-API-Key: ${createdKey.value}" -H "Content-Type: application/json" \\
+  -d '{"label":"My client name"}'`);
+
+const docsSnippet = computed(() => `# 1) mint a client connect link
+curl -X POST ${base.value}/public/meta/onboarding-sessions \\
+  -H "X-API-Key: wav_YOUR_KEY" -H "Content-Type: application/json" \\
+  -d '{"label":"Client store"}'
+# → onboarding_url (send to your client) + status_url
+
+# 2) client opens onboarding_url → official Meta Embedded Signup
+
+# 3) poll until status = completed → display_number + meta_phone_number_id
+curl ${base.value}/public/meta/onboarding-sessions/{id} \\
+  -H "X-API-Key: wav_YOUR_KEY"
+
+# then send on the client's number right away:
+curl -X POST ${base.value}/public/meta/send-template \\
+  -H "X-API-Key: wav_YOUR_KEY" -H "Content-Type: application/json" \\
+  -d '{"to":"20…","template":"hello_world","phone_number_id":"<client phone>"}'`);
+
+const statusClass = (s) => ({
+  pending: 'bg-amber-50 text-amber-700',
+  completed: 'bg-emerald-50 text-emerald-700',
+  expired: 'bg-gray-100 text-gray-500',
+  cancelled: 'bg-gray-100 text-gray-500',
+  failed: 'bg-red-50 text-red-600',
+}[s] || 'bg-gray-100 text-gray-500');
+
+const statusLabel = (s) => ({
+  pending: isRTL.value ? 'في الانتظار' : 'Pending',
+  completed: isRTL.value ? 'تم الربط' : 'Connected',
+  expired: isRTL.value ? 'منتهي' : 'Expired',
+  cancelled: isRTL.value ? 'ملغي' : 'Cancelled',
+  failed: isRTL.value ? 'فشل' : 'Failed',
+}[s] || s);
+
+const sessionsOf = (keyId) => sessions.value.filter(s => s.key_prefix && keys.value.find(k => k.id === keyId)?.prefix === s.key_prefix).length;
+
+async function loadAll() {
+  loading.value = true;
+  try {
+    const [k, s] = await Promise.all([
+      api.get('/api-keys'),
+      api.get('/meta-test/partner-onboarding/sessions'),
+    ]);
+    keys.value = k.data || [];
+    sessions.value = s.data || [];
+  } finally {
+    loading.value = false;
+  }
+}
+
+async function createKey() {
+  creating.value = true;
+  formError.value = null;
+  try {
+    const res = await api.post('/api-keys', {
+      name: form.value.name,
+      allow_meta_onboarding: true,
+      meta_onboarding_limit: form.value.limit,
+      permissions: ['meta.onboard', 'meta.read', 'meta.send', 'meta.campaigns', 'meta.order_confirmation'],
+    });
+    createdKey.value = res.data?.key || res.data?.api_key || null;
+    form.value.name = '';
+    await loadAll();
+  } catch (e) {
+    formError.value = e?.data?.message || (isRTL.value ? 'فشل إنشاء المفتاح' : 'Key creation failed');
+  } finally {
+    creating.value = false;
+  }
+}
+
+function copy(text) {
+  navigator.clipboard.writeText(text).catch(() => {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand('copy');
+    ta.remove();
+  });
+}
+
+onMounted(loadAll);
 </script>

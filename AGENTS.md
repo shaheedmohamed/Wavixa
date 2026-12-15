@@ -175,6 +175,25 @@ explicit `connect` calls.
 
 ## Official WhatsApp Business API (Meta Cloud)
 
+### Partner onboarding (2026-12-15) — client numbers via hosted Embedded Signup
+
+Mirrors engine remote pairing for the official API. `api_keys` gained
+`allow_meta_onboarding` + `meta_onboarding_limit`; new table
+`meta_onboarding_sessions`; `meta_test_phone_numbers.api_key_id` tags which
+key onboarded each number. `PublicMetaOnboardingController` serves:
+`POST/GET/DELETE /api/public/meta/onboarding-sessions` (keyed, `meta.onboard`
+scope — enforced in VerifyApiKey before the GET→meta.read default) and the
+UNKEYED `GET/POST /api/public/meta-onboard/{token}` + `{token}/complete`
+(uuid = credential, `throttle:60,1`). The hosted SPA page
+`/onboard/meta/:token` (MetaOnboard.vue, public route) reuses
+`metaEmbeddedSignup.js` → FB.login(config_id) → posts code to the public
+complete endpoint → `MetaTestConnectionManager::handleEmbeddedSignupCallback`
+under the PARTNER's user_id — client WABAs/phones land on the partner's
+account, so the partner key controls them via existing `/public/meta/*`.
+Dashboard page: `/meta/partner-onboarding` (MetaTestPartnerController::
+sessions lists all of a user's sessions across keys). Legacy meta report/
+status/logs/setup pages were DELETED (routes + Vue files) same day.
+
 The `MetaTest` module (`backend/app/Modules/MetaTest/`) is the **live** official WhatsApp
 Business integration — the "test" naming is historical. Customers onboard via
 `/meta/connect` (Embedded Signup / OAuth), which stores their token, WABAs, phone
