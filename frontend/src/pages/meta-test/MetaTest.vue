@@ -92,10 +92,7 @@ const primaryNavItems = [
 const secondaryNavItems = [
   { path: '/meta/accounts', key: 'meta.nav.accounts' },
   { path: '/meta/messages', key: 'meta.nav.messages' },
-  { path: '/meta/report', key: 'meta.nav.report' },
-  { path: '/meta/status', key: 'meta.nav.status' },
-  { path: '/meta/logs', key: 'meta.nav.logs' },
-  { path: '/meta/setup', key: 'meta.nav.setup' },
+  { path: '/meta/partner-onboarding', key: 'meta.nav.partner_onboarding' },
 ];
 
 const moreOpen = ref(false);

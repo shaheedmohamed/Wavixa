@@ -82,7 +82,7 @@ import AdminTelegramCampaigns from '@/pages/admin/AdminTelegramCampaigns.vue';
 import MetaTest from '@/pages/meta-test/MetaTest.vue';
 import MetaTestDashboard from '@/pages/meta-test/MetaTestDashboard.vue';
 import MetaTestSellerBot from '@/pages/meta-test/MetaTestSellerBot.vue';
-import MetaTestSetup from '@/pages/meta-test/MetaTestSetup.vue';
+import MetaTestPartnerOnboarding from '@/pages/meta-test/MetaTestPartnerOnboarding.vue';
 import MetaTestConnect from '@/pages/meta-test/MetaTestConnect.vue';
 import MetaTestAccounts from '@/pages/meta-test/MetaTestAccounts.vue';
 import MetaTestPhoneNumbers from '@/pages/meta-test/MetaTestPhoneNumbers.vue';
@@ -92,9 +92,7 @@ import MetaTestTemplates from '@/pages/meta-test/MetaTestTemplates.vue';
 import MetaTestCampaigns from '@/pages/meta-test/MetaTestCampaigns.vue';
 import MetaTestCampaignCreate from '@/pages/meta-test/MetaTestCampaignCreate.vue';
 import MetaTestCampaignShow from '@/pages/meta-test/MetaTestCampaignShow.vue';
-import MetaTestLogs from '@/pages/meta-test/MetaTestLogs.vue';
-import MetaTestStatus from '@/pages/meta-test/MetaTestStatus.vue';
-import MetaTestReport from '@/pages/meta-test/MetaTestReport.vue';
+
 
 const routes = [
   {
@@ -538,7 +536,7 @@ const routes = [
       { path: 'dashboard', name: 'MetaDashboard', component: MetaTestDashboard },
       { path: 'seller-bot', redirect: '/meta/seller-bot/overview' },
       { path: 'seller-bot/:tab', name: 'MetaSellerBot', component: MetaTestSellerBot },
-      { path: 'setup', name: 'MetaSetup', component: MetaTestSetup },
+      { path: 'partner-onboarding', name: 'MetaPartnerOnboarding', component: MetaTestPartnerOnboarding },
       { path: 'connect', name: 'MetaConnect', component: MetaTestConnect },
       { path: 'accounts', name: 'MetaAccounts', component: MetaTestAccounts },
       { path: 'phone-numbers', name: 'MetaPhoneNumbers', component: MetaTestPhoneNumbers },
@@ -547,9 +545,6 @@ const routes = [
       { path: 'campaigns', name: 'MetaCampaigns', component: MetaTestCampaigns },
       { path: 'campaigns/new', name: 'MetaCampaignCreate', component: MetaTestCampaignCreate },
       { path: 'campaigns/:id', name: 'MetaCampaignShow', component: MetaTestCampaignShow },
-      { path: 'logs', name: 'MetaLogs', component: MetaTestLogs },
-      { path: 'status', name: 'MetaStatus', component: MetaTestStatus },
-      { path: 'report', name: 'MetaReport', component: MetaTestReport },
     ],
   },
   {

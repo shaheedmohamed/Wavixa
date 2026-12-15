@@ -533,10 +533,7 @@ export default {
           { path: '/meta/campaigns', label: t('meta.nav.campaigns'), iconName: 'campaign' },
           { path: '/meta/phone-numbers', label: t('meta.nav.numbers'), iconName: 'device' },
           { path: '/meta/accounts', label: t('meta.nav.accounts'), iconName: 'inbox' },
-          { path: '/meta/report', label: t('meta.nav.report'), iconName: 'report' },
-          { path: '/meta/status', label: t('meta.nav.status'), iconName: 'status' },
-          { path: '/meta/logs', label: t('meta.nav.logs'), iconName: 'logs' },
-          { path: '/meta/setup', label: t('meta.nav.setup'), iconName: 'settings' },
+          { path: '/meta/partner-onboarding', label: t('meta.nav.partner_onboarding'), iconName: 'key', badge: 'Partners' },
         ]
       },
       {
