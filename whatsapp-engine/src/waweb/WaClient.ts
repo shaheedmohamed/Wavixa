@@ -179,6 +179,11 @@ export const bytesToCrockford = (buffer: Buffer): string => {
   return crockford.join('');
 };
 
+// FROZEN (2026-12-14 incident): <device-identity> must ride ONLY on pkmsg
+// (session-bootstrap) stanzas. Attaching it to 'msg'/'skmsg' makes WhatsApp
+// silently drop the message at the recipient AND at our own linked devices
+// while still ACKing it — 35-55% of sends stuck on single-tick. Guarded by
+// tests/unit/api.test.ts — do not widen this condition.
 export const shouldIncludeDeviceIdentityForType = (type: string): boolean => type === 'pkmsg';
 
 export const shouldForceRetrySessionReplace = (isGroup: boolean, attempts: number): boolean =>
