@@ -115,6 +115,9 @@
                 </span>
               </a>
             </template>
+            <div v-if="section.footer" class="mt-1.5 mx-1 px-2.5 py-2 rounded-lg bg-emerald-50/70 border border-emerald-100 text-[10px] font-bold text-emerald-800 leading-relaxed">
+              {{ section.footer }}
+            </div>
           </div>
 
           <!-- Switch to Admin Dashboard if admin -->
@@ -515,29 +518,25 @@ export default {
         ]
       },
       {
-        title: t('nav.whatsapp'),
-        tourKey: 'nav-section-whatsapp',
-        colorDot: 'bg-emerald-500',
-        badge: 'WhatsApp',
-        badgeClass: 'bg-emerald-50 text-emerald-700 border border-emerald-200/60',
-        items: [
-          { path: '/devices', label: t('nav.devices'), iconName: 'whatsapp' },
-          { path: '/send-message', label: t('nav.send_message'), iconName: 'send' },
-          { path: '/auto-reply', label: t('nav.auto_reply'), iconName: 'bot', badge: autoReplyQualifies.value ? undefined : t('auto_reply_page.locked_badge') },
-        ]
-      },
-      {
-        title: t('nav.whatsapp_business'),
+        title: t('nav.whatsapp_official'),
         tourKey: 'nav-section-meta-whatsapp',
         colorDot: 'bg-emerald-600',
-        badge: 'Official API',
-        badgeClass: 'bg-emerald-50 text-emerald-700 border border-emerald-200/60',
+        badge: 'Official ✓',
+        badgeClass: 'bg-emerald-600 text-white shadow-2xs',
+        footer: t('nav.meta_trust_note'),
         items: [
-          { path: '/meta/connect', label: t('meta.nav.connect'), iconName: 'whatsapp' },
+          { path: '/meta/dashboard', label: t('meta.nav.dashboard'), iconName: 'chart' },
+          { path: '/meta/connect', label: t('meta.nav.connect'), iconName: 'whatsapp', badge: 'API Keys' },
           { path: '/meta/chats', label: t('meta.nav.chats'), iconName: 'chat' },
-          { path: '/meta/campaigns', label: t('meta.nav.campaigns'), iconName: 'campaign' },
+          { path: '/meta/messages', label: t('meta.nav.messages'), iconName: 'message' },
           { path: '/meta/templates', label: t('meta.nav.templates'), iconName: 'docs' },
+          { path: '/meta/campaigns', label: t('meta.nav.campaigns'), iconName: 'campaign' },
           { path: '/meta/phone-numbers', label: t('meta.nav.numbers'), iconName: 'device' },
+          { path: '/meta/accounts', label: t('meta.nav.accounts'), iconName: 'inbox' },
+          { path: '/meta/report', label: t('meta.nav.report'), iconName: 'report' },
+          { path: '/meta/status', label: t('meta.nav.status'), iconName: 'status' },
+          { path: '/meta/logs', label: t('meta.nav.logs'), iconName: 'logs' },
+          { path: '/meta/setup', label: t('meta.nav.setup'), iconName: 'settings' },
         ]
       },
       {
@@ -555,6 +554,18 @@ export default {
           { path: '/meta/seller-bot/knowledge', label: t('meta.nav.seller_bot_knowledge'), iconName: 'book' },
           { path: '/meta/seller-bot/coach', label: t('meta.nav.seller_bot_coach'), iconName: 'bot' },
           { path: '/meta/seller-bot/logs', label: t('meta.nav.seller_bot_logs'), iconName: 'logs' },
+        ]
+      },
+      {
+        title: t('nav.whatsapp_web'),
+        tourKey: 'nav-section-whatsapp',
+        colorDot: 'bg-emerald-500',
+        badge: 'Web',
+        badgeClass: 'bg-gray-100 text-gray-500 border border-gray-200/60',
+        items: [
+          { path: '/devices', label: t('nav.devices'), iconName: 'whatsapp' },
+          { path: '/send-message', label: t('nav.send_message'), iconName: 'send' },
+          { path: '/auto-reply', label: t('nav.auto_reply'), iconName: 'bot', badge: autoReplyQualifies.value ? undefined : t('auto_reply_page.locked_badge') },
         ]
       },
       {

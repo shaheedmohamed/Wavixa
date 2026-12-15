@@ -46,11 +46,23 @@ class AppServiceProvider extends ServiceProvider
             return Limit::perMinute(120)->by($key);
         });
 
-        // API key endpoints
+        // API key endpoints — a per-key rate_limit overrides the 60/min default.
+        // throttle runs before VerifyApiKey in middleware priority, so resolve
+        // the key record here when the attribute isn't attached yet; the limiter
+        // is keyed by key id (two keys never share quota).
         RateLimiter::for('api-key', function (Request $request) {
+            $keyRecord = $request->attributes->get('api_key');
             $apiKey = $request->header('X-API-Key') ?? $request->header('Authorization') ?? $request->query('api_key');
             $apiKey = $apiKey ? str_replace('Bearer ', '', $apiKey) : null;
-            return Limit::perMinute(60)->by($apiKey ?: $request->ip());
+
+            if (!$keyRecord && $apiKey) {
+                $keyRecord = \App\Models\ApiKey::where('key', $apiKey)->first();
+            }
+
+            $limit = $keyRecord?->rate_limit ?: 60;
+            $by = $keyRecord ? 'apikey-' . $keyRecord->id : ($apiKey ?: $request->ip());
+
+            return Limit::perMinute($limit)->by($by);
         });
 
         // Admin endpoints

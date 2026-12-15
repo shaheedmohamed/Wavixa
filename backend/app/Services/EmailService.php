@@ -142,6 +142,28 @@ class EmailService
     }
 
     /**
+     * Warn that an API key expires within a few days.
+     */
+    public function sendApiKeyExpiringSoon(User $user, ApiKey $apiKey, int $daysLeft): array
+    {
+        $name = e($apiKey->name);
+        $prefix = e($apiKey->prefix);
+        $expiresAt = $apiKey->expires_at->format('Y-m-d H:i:s');
+
+        $html = $this->wrap('مفتاح API قرب يخلص', "
+            <p>مفتاح API في حسابك هيخلص خلال {$daysLeft} يوم.</p>
+            <ul>
+                <li><strong>الاسم:</strong> {$name}</li>
+                <li><strong>البادئة:</strong> {$prefix}</li>
+                <li><strong>تاريخ الانتهاء:</strong> {$expiresAt}</li>
+            </ul>
+            <p>مدّد تاريخ الانتهاء أو أنشئ مفتاحاً جديداً من لوحة التحكم عشان التكاملات متقفش.</p>
+        ");
+
+        return $this->sendTo($user, 'Wavixa - API Key Expiring Soon', $html);
+    }
+
+    /**
      * Send subscription confirmation.
      */
     public function sendSubscriptionCreated(User $user, Subscription $subscription): array

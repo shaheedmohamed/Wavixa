@@ -146,6 +146,15 @@
                 <td class="px-6 py-4 text-xs font-bold text-gray-400">{{ formatDate(key.created_at) }}</td>
                 <td class="px-6 py-4" :class="isRTL ? 'text-left' : 'text-right'">
                   <div class="flex items-center gap-2 opacity-0 group-hover:opacity-100 transition-opacity" :class="isRTL ? 'justify-end' : 'justify-end'">
+                    <button @click="openEdit(key)" class="p-2 text-gray-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition-all" :title="isRTL ? 'تعديل' : 'Edit'">
+                      <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" /></svg>
+                    </button>
+                    <button @click="openUsage(key)" class="p-2 text-gray-400 hover:text-emerald-600 hover:bg-emerald-50 rounded-lg transition-all" :title="isRTL ? 'إحصائيات الاستخدام' : 'Usage stats'">
+                      <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" /></svg>
+                    </button>
+                    <button @click="openWebhooks(key)" class="p-2 text-gray-400 hover:text-violet-600 hover:bg-violet-50 rounded-lg transition-all" :title="isRTL ? 'Webhooks' : 'Webhooks'">
+                      <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8.111 16.404a5.5 5.5 0 017.778 0M12 20h.01m-7.08-7.071c3.904-3.905 10.236-3.905 14.14 0M1.394 9.393c5.857-5.857 15.355-5.857 21.213 0" /></svg>
+                    </button>
                     <button @click="copyKey(key)" class="p-2 text-gray-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition-all" :title="t('api_keys_page.copy')">
                       <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" /></svg>
                     </button>
@@ -181,14 +190,14 @@
       </div>
     </div>
 
-    <!-- Create Modal -->
+    <!-- Create/Edit Modal -->
     <div v-if="showCreateModal" class="fixed inset-0 bg-black/20 backdrop-blur-sm flex items-center justify-center z-50 p-4 animate-in fade-in duration-200">
-      <div class="bg-white border border-gray-100 rounded-3xl shadow-2xl max-w-md w-full overflow-hidden" :dir="isRTL ? 'rtl' : 'ltr'">
-        <div class="px-8 py-6 border-b border-gray-50 flex items-center justify-between bg-gray-50/30">
-          <h3 class="text-lg font-black text-gray-900">{{ t('api_keys_page.modal_create_title') }}</h3>
-          <button @click="showCreateModal = false" class="w-8 h-8 rounded-full flex items-center justify-center text-gray-400 hover:bg-gray-100 hover:text-gray-600 transition-all font-bold">&times;</button>
+      <div class="bg-white border border-gray-100 rounded-3xl shadow-2xl max-w-md w-full overflow-hidden flex flex-col max-h-[90vh]" :dir="isRTL ? 'rtl' : 'ltr'">
+        <div class="px-8 py-6 border-b border-gray-50 flex items-center justify-between bg-gray-50/30 shrink-0">
+          <h3 class="text-lg font-black text-gray-900">{{ editingKey ? (isRTL ? 'تعديل المفتاح' : 'Edit API Key') : t('api_keys_page.modal_create_title') }}</h3>
+          <button @click="closeFormModal" class="w-8 h-8 rounded-full flex items-center justify-center text-gray-400 hover:bg-gray-100 hover:text-gray-600 transition-all font-bold">&times;</button>
         </div>
-        <form @submit.prevent="createKey" class="p-8 space-y-6">
+        <form @submit.prevent="submitKey" class="p-8 space-y-6 overflow-y-auto">
           <div class="space-y-2">
             <label class="block text-xs font-black text-gray-400 uppercase tracking-widest">{{ t('api_keys_page.modal_key_name') }}</label>
             <input
@@ -200,7 +209,25 @@
             />
           </div>
           <div class="space-y-2">
-            <label class="block text-xs font-black text-gray-400 uppercase tracking-widest">{{ t('api_keys_page.modal_select_device') }} ({{ t('common.optional') }})</label>
+            <label class="block text-xs font-black text-gray-400 uppercase tracking-widest">{{ isRTL ? 'ربط المفتاح بـ' : 'Bind key to' }}</label>
+            <div class="grid grid-cols-3 gap-2">
+              <button type="button" @click="newKey.bind_type = ''"
+                :class="['px-3 py-2.5 rounded-xl text-xs font-black border transition-all', newKey.bind_type === '' ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-gray-50 text-gray-500 border-gray-100 hover:border-indigo-200']">
+                {{ isRTL ? 'بدون ربط' : 'Unbound' }}
+              </button>
+              <button type="button" @click="newKey.bind_type = 'device'"
+                :class="['px-3 py-2.5 rounded-xl text-xs font-black border transition-all', newKey.bind_type === 'device' ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-gray-50 text-gray-500 border-gray-100 hover:border-indigo-200']">
+                {{ isRTL ? 'جهاز واتساب' : 'WA Device' }}
+              </button>
+              <button type="button" @click="newKey.bind_type = 'meta'; if (!newKey.meta_phone_number_id && metaNumbers.length) newKey.meta_phone_number_id = metaNumbers[0].id"
+                :class="['px-3 py-2.5 rounded-xl text-xs font-black border transition-all', newKey.bind_type === 'meta' ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-gray-50 text-gray-500 border-gray-100 hover:border-emerald-200']">
+                {{ isRTL ? 'رقم Meta رسمي' : 'Meta Official' }}
+              </button>
+            </div>
+          </div>
+
+          <div v-if="newKey.bind_type === 'device'" class="space-y-2">
+            <label class="block text-xs font-black text-gray-400 uppercase tracking-widest">{{ t('api_keys_page.modal_select_device') }}</label>
             <select
               v-model="newKey.whatsapp_session_id"
               class="w-full bg-gray-50 border border-gray-100 rounded-2xl px-6 py-3 text-gray-900 font-bold focus:bg-white focus:border-indigo-300 transition-all outline-none"
@@ -215,7 +242,19 @@
             </select>
           </div>
 
-
+          <div v-if="newKey.bind_type === 'meta'" class="space-y-2">
+            <label class="block text-xs font-black text-gray-400 uppercase tracking-widest">{{ isRTL ? 'رقم Meta (واتساب الرسمي)' : 'Meta Number (official WhatsApp)' }}</label>
+            <select
+              v-model="newKey.meta_phone_number_id"
+              class="w-full bg-gray-50 border border-gray-100 rounded-2xl px-6 py-3 text-gray-900 font-bold focus:bg-white focus:border-emerald-300 transition-all outline-none"
+            >
+              <option v-for="num in metaNumbers" :key="num.id" :value="num.id">
+                {{ num.phone_number }}<template v-if="num.display_name"> — {{ num.display_name }}</template>
+              </option>
+            </select>
+            <p v-if="!metaNumbers.length" class="text-[10px] text-amber-600 font-bold">{{ isRTL ? 'لا يوجد رقم Meta متصل — اربط رقمك من /meta/connect أولاً.' : 'No Meta number connected — connect one at /meta/connect first.' }}</p>
+            <p v-else class="text-[10px] text-gray-400 font-bold">{{ isRTL ? 'المفتاح المربوط يشتغل على الرقم ده بس وميشوفش باقي الأرقام.' : 'A bound key works on that number only and cannot see the others.' }}</p>
+          </div>
 
           <div v-if="newKey.whatsapp_session_id === 'remote'" class="space-y-2">
             <label class="block text-xs font-black text-gray-400 uppercase tracking-widest">{{ isRTL ? 'حد اتصالات الـ API' : 'API Connection Limit' }}</label>
@@ -227,6 +266,61 @@
               class="w-full bg-gray-50 border border-gray-100 rounded-2xl px-6 py-3 text-gray-900 font-bold focus:bg-white focus:border-indigo-300 transition-all outline-none"
             />
           </div>
+
+          <div class="space-y-2">
+            <label class="block text-xs font-black text-gray-400 uppercase tracking-widest">{{ isRTL ? 'الصلاحيات' : 'Permissions' }}</label>
+            <p class="text-[10px] text-gray-400 font-bold">{{ isRTL ? 'سيبها فاضية = صلاحية كاملة على كل حاجة.' : 'Leave empty = full access to everything.' }}</p>
+            <div class="grid grid-cols-1 gap-1.5 max-h-40 overflow-y-auto rounded-2xl border border-gray-100 bg-gray-50 p-3">
+              <label v-for="(desc, scope) in availableScopes" :key="scope" class="flex items-center gap-2 text-xs font-bold text-gray-600 cursor-pointer">
+                <input type="checkbox" :value="scope" v-model="newKey.permissions" class="rounded border-gray-300 text-indigo-600 focus:ring-indigo-500" />
+                <span class="font-mono text-indigo-600" dir="ltr">{{ scope }}</span>
+                <span class="text-gray-400">{{ desc }}</span>
+              </label>
+            </div>
+          </div>
+
+          <div class="space-y-2">
+            <label class="block text-xs font-black text-gray-400 uppercase tracking-widest">{{ isRTL ? 'Webhook URL — استقبال الأحداث' : 'Webhook URL — receive events' }} ({{ t('common.optional') }})</label>
+            <input
+              v-model="newKey.webhook_url"
+              type="url"
+              dir="ltr"
+              placeholder="https://your-server.com/webhook"
+              class="w-full bg-gray-50 border border-gray-100 rounded-2xl px-6 py-3 text-gray-900 font-bold placeholder-gray-400 focus:bg-white focus:border-indigo-300 transition-all outline-none"
+            />
+            <div v-if="newKey.webhook_url" class="flex flex-wrap gap-3 pt-1">
+              <label v-for="ev in webhookEventsList" :key="ev" class="flex items-center gap-1.5 text-xs font-bold text-gray-600 cursor-pointer">
+                <input type="checkbox" :value="ev" v-model="newKey.webhook_events" class="rounded border-gray-300 text-indigo-600 focus:ring-indigo-500" />
+                <span class="font-mono" dir="ltr">{{ ev }}</span>
+              </label>
+              <p class="w-full text-[10px] text-gray-400 font-bold">{{ isRTL ? 'متحددش = يوصله كل الأحداث (رسائل واردة + حالات التسليم)' : 'Uncheck all = receive every event (incoming messages + delivery statuses)' }}</p>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-2 gap-4">
+            <div class="space-y-2">
+              <label class="block text-xs font-black text-gray-400 uppercase tracking-widest">{{ isRTL ? 'IPs مسموحة' : 'Allowed IPs' }}</label>
+              <input
+                v-model="newKey.allowed_ips_text"
+                type="text"
+                dir="ltr"
+                placeholder="1.2.3.4, 10.0.0.0/8"
+                class="w-full bg-gray-50 border border-gray-100 rounded-2xl px-4 py-3 text-gray-900 font-bold placeholder-gray-400 focus:bg-white focus:border-indigo-300 transition-all outline-none text-xs"
+              />
+            </div>
+            <div class="space-y-2">
+              <label class="block text-xs font-black text-gray-400 uppercase tracking-widest">{{ isRTL ? 'حد الطلبات/دقيقة' : 'Rate limit/min' }}</label>
+              <input
+                v-model.number="newKey.rate_limit"
+                type="number"
+                min="1"
+                max="600"
+                placeholder="60"
+                class="w-full bg-gray-50 border border-gray-100 rounded-2xl px-4 py-3 text-gray-900 font-bold placeholder-gray-400 focus:bg-white focus:border-indigo-300 transition-all outline-none text-xs"
+              />
+            </div>
+          </div>
+
           <div class="space-y-2">
             <label class="block text-xs font-black text-gray-400 uppercase tracking-widest">{{ isRTL ? 'تاريخ الانتهاء (اختياري)' : 'Expiration Date (Optional)' }}</label>
             <input
@@ -242,7 +336,7 @@
             class="w-full bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white px-6 py-3 rounded-2xl font-black text-sm transition-all active:scale-95 flex items-center justify-center gap-3"
           >
             <svg v-if="isCreating" class="w-5 h-5 animate-spin" fill="none" stroke="currentColor" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg>
-            <span>{{ isCreating ? t('common.loading') : t('api_keys_page.modal_create_btn') }}</span>
+            <span>{{ isCreating ? t('common.loading') : (editingKey ? (isRTL ? 'حفظ التعديلات' : 'Save Changes') : t('api_keys_page.modal_create_btn')) }}</span>
           </button>
         </form>
       </div>
@@ -270,12 +364,122 @@
             />
             <button @click="copyGeneratedKey" class="absolute inset-y-0 px-4 text-indigo-600 hover:text-indigo-700 transition-colors font-bold text-xs" :class="isRTL ? 'left-0' : 'right-0'">{{ t('api_keys_page.copy') }}</button>
           </div>
+          <div v-if="generatedSecret" class="text-left space-y-1" dir="ltr">
+            <p class="text-[10px] font-black text-gray-400 uppercase tracking-widest">Webhook Secret (save it — shown once)</p>
+            <code class="block bg-gray-50 border border-gray-100 rounded-xl px-4 py-2 text-xs font-mono text-gray-700 break-all select-all">{{ generatedSecret }}</code>
+          </div>
+          <div v-if="generatedKey" class="bg-gray-50 border border-gray-100 rounded-2xl p-4 text-left space-y-1" dir="ltr">
+            <p class="text-[10px] font-black text-gray-400 uppercase tracking-widest">Quick start</p>
+            <pre class="text-[11px] font-mono text-gray-600 whitespace-pre-wrap break-all">curl -X GET {{ quickStartBase }}/api/public/meta/numbers \
+  -H "X-API-Key: {{ generatedKey }}"</pre>
+          </div>
           <button
             @click="showKeyModal = false"
             class="w-full bg-gray-900 text-white px-6 py-3 rounded-2xl font-black text-sm hover:bg-black transition-all active:scale-95"
           >
             {{ t('api_keys_page.done') }}
           </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Usage Modal -->
+    <div v-if="showUsageModal" class="fixed inset-0 bg-black/20 backdrop-blur-sm flex items-center justify-center z-50 p-4 animate-in fade-in duration-200">
+      <div class="bg-white border border-gray-100 rounded-3xl shadow-2xl max-w-2xl w-full overflow-hidden flex flex-col max-h-[90vh]" :dir="isRTL ? 'rtl' : 'ltr'">
+        <div class="px-8 py-6 border-b border-gray-50 flex items-center justify-between bg-gray-50/30 shrink-0">
+          <h3 class="text-lg font-black text-gray-900">{{ isRTL ? 'إحصائيات الاستخدام' : 'Usage Stats' }} — {{ usageKey?.name }}</h3>
+          <button @click="showUsageModal = false" class="w-8 h-8 rounded-full flex items-center justify-center text-gray-400 hover:bg-gray-100 hover:text-gray-600 transition-all font-bold">&times;</button>
+        </div>
+        <div class="p-8 space-y-6 overflow-y-auto">
+          <div v-if="!usageData" class="text-center text-gray-400 font-bold py-10">{{ t('common.loading') }}</div>
+          <template v-else>
+            <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
+              <div class="bg-gray-50 rounded-2xl p-4 text-center">
+                <p class="text-2xl font-black text-gray-900">{{ usageData.total_requests }}</p>
+                <p class="text-[10px] font-bold text-gray-400 uppercase tracking-widest">{{ isRTL ? 'طلب' : 'Requests' }}</p>
+              </div>
+              <div class="bg-gray-50 rounded-2xl p-4 text-center">
+                <p class="text-2xl font-black text-red-500">{{ usageData.total_errors }}</p>
+                <p class="text-[10px] font-bold text-gray-400 uppercase tracking-widest">{{ isRTL ? 'خطأ' : 'Errors' }}</p>
+              </div>
+              <div class="bg-gray-50 rounded-2xl p-4 text-center">
+                <p class="text-2xl font-black text-gray-900">{{ usageData.avg_duration_ms }}<span class="text-xs">ms</span></p>
+                <p class="text-[10px] font-bold text-gray-400 uppercase tracking-widest">{{ isRTL ? 'متوسط الزمن' : 'Avg time' }}</p>
+              </div>
+              <div class="bg-gray-50 rounded-2xl p-4 text-center">
+                <p class="text-2xl font-black text-indigo-600">{{ usageData.rate_limit }}</p>
+                <p class="text-[10px] font-bold text-gray-400 uppercase tracking-widest">{{ isRTL ? 'حد/دقيقة' : 'Limit/min' }}</p>
+              </div>
+            </div>
+
+            <div>
+              <h4 class="text-xs font-black text-gray-400 uppercase tracking-widest mb-3">{{ isRTL ? `آخر ${usageData.days} يوم` : `Last ${usageData.days} days` }}</h4>
+              <div class="flex items-end gap-1 h-28">
+                <div v-for="d in usageData.per_day" :key="d.day" class="flex-1 flex flex-col items-center gap-1 group/bar">
+                  <div class="w-full bg-indigo-500/80 rounded-t-md min-h-[2px]" :style="{ height: Math.max(2, (d.total / maxDayTotal) * 96) + 'px' }" :title="`${d.day}: ${d.total}`"></div>
+                  <span class="text-[8px] text-gray-400 font-bold" dir="ltr">{{ d.day.slice(5) }}</span>
+                </div>
+                <p v-if="!usageData.per_day.length" class="text-xs text-gray-400 font-bold w-full text-center">{{ isRTL ? 'لا يوجد استخدام في الفترة دي' : 'No usage in this period' }}</p>
+              </div>
+            </div>
+
+            <div class="grid md:grid-cols-2 gap-6">
+              <div>
+                <h4 class="text-xs font-black text-gray-400 uppercase tracking-widest mb-2">{{ isRTL ? 'أكثر المسارات استخداماً' : 'Top endpoints' }}</h4>
+                <div class="space-y-1">
+                  <div v-for="e in usageData.by_endpoint" :key="e.endpoint" class="flex items-center justify-between bg-gray-50 rounded-lg px-3 py-1.5">
+                    <code class="text-[10px] font-mono text-gray-600 truncate" dir="ltr">/{{ e.endpoint }}</code>
+                    <span class="text-[10px] font-black text-gray-900 shrink-0">{{ e.total }}</span>
+                  </div>
+                </div>
+              </div>
+              <div>
+                <h4 class="text-xs font-black text-gray-400 uppercase tracking-widest mb-2">{{ isRTL ? 'رموز الحالة' : 'Status codes' }}</h4>
+                <div class="space-y-1">
+                  <div v-for="s in usageData.by_status" :key="s.status_code" class="flex items-center justify-between bg-gray-50 rounded-lg px-3 py-1.5">
+                    <span class="text-[10px] font-black" :class="s.status_code >= 400 ? 'text-red-500' : 'text-emerald-600'">{{ s.status_code }}</span>
+                    <span class="text-[10px] font-black text-gray-900">{{ s.total }}</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </template>
+        </div>
+      </div>
+    </div>
+
+    <!-- Webhook Deliveries Modal -->
+    <div v-if="showWebhookModal" class="fixed inset-0 bg-black/20 backdrop-blur-sm flex items-center justify-center z-50 p-4 animate-in fade-in duration-200">
+      <div class="bg-white border border-gray-100 rounded-3xl shadow-2xl max-w-2xl w-full overflow-hidden flex flex-col max-h-[90vh]" :dir="isRTL ? 'rtl' : 'ltr'">
+        <div class="px-8 py-6 border-b border-gray-50 flex items-center justify-between bg-gray-50/30 shrink-0">
+          <h3 class="text-lg font-black text-gray-900">Webhooks — {{ webhookKey?.name }}</h3>
+          <button @click="showWebhookModal = false" class="w-8 h-8 rounded-full flex items-center justify-center text-gray-400 hover:bg-gray-100 hover:text-gray-600 transition-all font-bold">&times;</button>
+        </div>
+        <div class="p-8 space-y-4 overflow-y-auto">
+          <div class="bg-violet-50/60 border border-violet-100 rounded-2xl p-4 space-y-1">
+            <p class="text-[10px] font-black text-violet-400 uppercase tracking-widest">Webhook URL</p>
+            <p class="text-sm font-bold text-violet-900 font-mono break-all" dir="ltr">{{ webhookKey?.webhook_url || (isRTL ? 'غير مضبوط — عدّل المفتاح لإضافته' : 'Not set — edit the key to add one') }}</p>
+          </div>
+          <button v-if="webhookKey?.webhook_url" @click="sendTestWebhook" :disabled="testingWebhook"
+            class="w-full bg-violet-600 hover:bg-violet-700 disabled:opacity-50 text-white px-4 py-2.5 rounded-2xl font-black text-xs transition-all active:scale-95">
+            {{ testingWebhook ? t('common.loading') : (isRTL ? 'إرسال Webhook تجريبي' : 'Send Test Webhook') }}
+          </button>
+
+          <div>
+            <h4 class="text-xs font-black text-gray-400 uppercase tracking-widest mb-2">{{ isRTL ? 'آخر التسليمات' : 'Recent deliveries' }}</h4>
+            <div class="space-y-1.5">
+              <div v-for="d in webhookDeliveries" :key="d.id" class="bg-gray-50 rounded-xl px-4 py-2.5 flex items-center justify-between gap-3">
+                <div class="min-w-0">
+                  <p class="text-xs font-black text-gray-800 font-mono" dir="ltr">{{ d.event }}</p>
+                  <p class="text-[10px] text-gray-400 font-bold">{{ formatDate(d.created_at) }}<template v-if="d.error"> — {{ d.error }}</template></p>
+                </div>
+                <span :class="['text-[10px] font-black px-2 py-1 rounded-lg shrink-0', d.status === 'sent' ? 'bg-emerald-50 text-emerald-600' : d.status === 'failed' ? 'bg-red-50 text-red-500' : 'bg-amber-50 text-amber-600']">
+                  {{ d.status }}<template v-if="d.response_code"> · {{ d.response_code }}</template>
+                </span>
+              </div>
+              <p v-if="!webhookDeliveries.length" class="text-xs text-gray-400 font-bold text-center py-4">{{ isRTL ? 'لسه مفيش تسليمات' : 'No deliveries yet' }}</p>
+            </div>
+          </div>
         </div>
       </div>
     </div>
@@ -307,7 +511,20 @@ export default {
     const showCreateModal = ref(false);
     const showKeyModal = ref(false);
     const generatedKey = ref('');
-    const newKey = ref({ name: '', expires_at: '', whatsapp_session_id: '', meta_phone_number_id: '', remote_pairing_limit: 1 });
+    const generatedSecret = ref('');
+    const editingKey = ref(null);
+    const availableScopes = ref({});
+    const webhookEventsList = ref([]);
+    const showUsageModal = ref(false);
+    const usageData = ref(null);
+    const usageKey = ref(null);
+    const showWebhookModal = ref(false);
+    const webhookKey = ref(null);
+    const webhookDeliveries = ref([]);
+    const testingWebhook = ref(false);
+    const quickStartBase = window.location.origin;
+    const emptyKeyForm = () => ({ name: '', expires_at: '', bind_type: '', whatsapp_session_id: '', meta_phone_number_id: '', remote_pairing_limit: 1, permissions: [], webhook_url: '', webhook_events: [], allowed_ips_text: '', rate_limit: '' });
+    const newKey = ref(emptyKeyForm());
     const currentUser = ref(auth.getUser() || {});
     const canUseRemotePairing = computed(() => {
       const plan = (currentUser.value?.subscription_plan || '').toLowerCase();
@@ -335,6 +552,8 @@ export default {
       }
       await loadApiKeys();
       await loadConnectedDevices();
+      await loadMetaNumbers();
+      await loadScopes();
 
 
       try {
@@ -370,6 +589,18 @@ export default {
       }
     };
 
+    const loadScopes = async () => {
+      try {
+        const response = await api.get('/api-keys/scopes');
+        if (response.success) {
+          availableScopes.value = response.data.scopes || {};
+          webhookEventsList.value = response.data.webhook_events || [];
+        }
+      } catch (err) {
+        console.error('Error loading scopes:', err);
+      }
+    };
+
     const loadApiKeys = async (page = 1) => {
       try {
         loading.value = true;
@@ -399,33 +630,138 @@ export default {
       loadApiKeys(page);
     };
 
-    const createKey = async () => {
+    const buildPayload = () => {
+      const payload = { ...newKey.value };
+      delete payload.bind_type;
+      // One binding lane only — clear the other side so a key is never
+      // bound to both an engine device and a Meta number at once.
+      if (newKey.value.bind_type !== 'device') {
+        payload.whatsapp_session_id = null;
+        payload.allow_remote_pairing = false;
+      }
+      if (newKey.value.bind_type !== 'meta') {
+        payload.meta_phone_number_id = null;
+      } else if (!payload.meta_phone_number_id) {
+        payload.meta_phone_number_id = metaNumbers.value[0]?.id || null;
+      }
+      if (payload.whatsapp_session_id === 'remote') {
+        payload.whatsapp_session_id = '';
+        payload.allow_remote_pairing = true;
+      } else {
+        payload.allow_remote_pairing = false;
+      }
+      payload.allowed_ips = (payload.allowed_ips_text || '')
+        .split(/[\s,]+/)
+        .map(s => s.trim())
+        .filter(Boolean);
+      delete payload.allowed_ips_text;
+      if (!payload.permissions?.length) delete payload.permissions;
+      if (!payload.rate_limit) delete payload.rate_limit;
+      if (!payload.webhook_url) delete payload.webhook_events;
+      return payload;
+    };
+
+    const submitKey = async () => {
       try {
         isCreating.value = true;
         createError.value = '';
 
-        const payload = { ...newKey.value };
-        if (payload.whatsapp_session_id === 'remote') {
-          payload.whatsapp_session_id = '';
-          payload.allow_remote_pairing = true;
-        } else {
-          payload.allow_remote_pairing = false;
-        }
+        const payload = buildPayload();
+        const response = editingKey.value
+          ? await api.put(`/api-keys/${editingKey.value.id}`, payload)
+          : await api.post('/api-keys', payload);
 
-        const response = await api.post('/api-keys', payload);
         if (response.success) {
-          generatedKey.value = response.data.key;
           showCreateModal.value = false;
-          showKeyModal.value = true;
-          newKey.value = { name: '', expires_at: '', whatsapp_session_id: '', meta_phone_number_id: '', remote_pairing_limit: 1 };
+          editingKey.value = null;
+          generatedSecret.value = response.data?.webhook_secret || '';
+          if (response.data?.key) {
+            generatedKey.value = response.data.key;
+            showKeyModal.value = true;
+          } else {
+            showToast(isRTL.value ? 'تم حفظ التعديلات' : 'Changes saved');
+          }
+          newKey.value = emptyKeyForm();
           await loadApiKeys();
         } else {
-          createError.value = response.message || (isRTL.value ? 'فشل إنشاء المفتاح' : 'Failed to create key');
+          createError.value = response.message || (isRTL.value ? 'فشل حفظ المفتاح' : 'Failed to save key');
         }
       } catch (err) {
-        createError.value = err.data?.message || (isRTL.value ? 'فشل إنشاء المفتاح' : 'Failed to create key');
+        createError.value = err.data?.message || (isRTL.value ? 'فشل حفظ المفتاح' : 'Failed to save key');
       } finally {
         isCreating.value = false;
+      }
+    };
+
+    const openEdit = (key) => {
+      editingKey.value = key;
+      newKey.value = {
+        name: key.name,
+        expires_at: key.expires_at ? key.expires_at.slice(0, 10) : '',
+        bind_type: key.meta_phone_number_id ? 'meta' : ((key.whatsapp_session_id || key.allow_remote_pairing) ? 'device' : ''),
+        whatsapp_session_id: key.whatsapp_session_id || '',
+        meta_phone_number_id: key.meta_phone_number_id || '',
+        remote_pairing_limit: key.remote_pairing_limit || 1,
+        permissions: key.permissions || [],
+        webhook_url: key.webhook_url || '',
+        webhook_events: key.webhook_events || [],
+        allowed_ips_text: (key.allowed_ips || []).join(', '),
+        rate_limit: key.rate_limit || '',
+      };
+      createError.value = '';
+      showCreateModal.value = true;
+    };
+
+    const closeFormModal = () => {
+      showCreateModal.value = false;
+      editingKey.value = null;
+      newKey.value = emptyKeyForm();
+      createError.value = '';
+    };
+
+    const openUsage = async (key) => {
+      usageKey.value = key;
+      usageData.value = null;
+      showUsageModal.value = true;
+      try {
+        const response = await api.get(`/api-keys/${key.id}/usage?days=30`);
+        if (response.success) {
+          usageData.value = response.data;
+        }
+      } catch (err) {
+        showToast(err.data?.message || (isRTL.value ? 'فشل تحميل الإحصائيات' : 'Failed to load usage'));
+      }
+    };
+
+    const maxDayTotal = computed(() => Math.max(1, ...(usageData.value?.per_day || []).map(d => d.total)));
+
+    const openWebhooks = async (key) => {
+      webhookKey.value = key;
+      webhookDeliveries.value = [];
+      showWebhookModal.value = true;
+      try {
+        const response = await api.get(`/api-keys/${key.id}/webhook-deliveries`);
+        if (response.success) {
+          webhookDeliveries.value = response.data?.data || [];
+        }
+      } catch (err) {
+        console.error('Error loading webhook deliveries:', err);
+      }
+    };
+
+    const sendTestWebhook = async () => {
+      if (!webhookKey.value) return;
+      try {
+        testingWebhook.value = true;
+        const response = await api.post(`/api-keys/${webhookKey.value.id}/test-webhook`, {});
+        showToast(response.success
+          ? (isRTL.value ? 'تم إرسال الـ webhook التجريبي' : 'Test webhook queued')
+          : (response.message || 'Failed'));
+        setTimeout(() => openWebhooks(webhookKey.value), 1500);
+      } catch (err) {
+        showToast(err.data?.message || (isRTL.value ? 'فشل إرسال الاختبار' : 'Failed to send test'));
+      } finally {
+        testingWebhook.value = false;
       }
     };
 
@@ -525,7 +861,25 @@ export default {
       loadConnectedDevices,
       debounceSearch,
       changePage,
-      createKey,
+      submitKey,
+      openEdit,
+      closeFormModal,
+      openUsage,
+      openWebhooks,
+      sendTestWebhook,
+      editingKey,
+      availableScopes,
+      webhookEventsList,
+      showUsageModal,
+      usageData,
+      usageKey,
+      maxDayTotal,
+      showWebhookModal,
+      webhookKey,
+      webhookDeliveries,
+      testingWebhook,
+      generatedSecret,
+      quickStartBase,
       copyKey,
       testKey,
       copyGeneratedKey,

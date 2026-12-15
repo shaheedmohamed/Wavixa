@@ -389,6 +389,7 @@ Route::middleware(['api', HandleCors::class])->group(function () {
 
     // Protected API Keys routes
     Route::middleware(['auth:sanctum', 'throttle:api'])->prefix('api-keys')->group(function () {
+        Route::get('/scopes', [ApiKeysController::class, 'scopes']);
         Route::get('/', [ApiKeysController::class, 'index']);
         Route::post('/', [ApiKeysController::class, 'store']);
         Route::post('/{id}/regenerate', [ApiKeysController::class, 'regenerate']);
@@ -396,6 +397,9 @@ Route::middleware(['api', HandleCors::class])->group(function () {
         Route::put('/{id}', [ApiKeysController::class, 'update']);
         Route::delete('/{id}', [ApiKeysController::class, 'destroy']);
         Route::get('/{id}/logs', [ApiKeysController::class, 'logs']);
+        Route::get('/{id}/usage', [ApiKeysController::class, 'usage']);
+        Route::get('/{id}/webhook-deliveries', [ApiKeysController::class, 'webhookDeliveries']);
+        Route::post('/{id}/test-webhook', [ApiKeysController::class, 'testWebhook']);
     });
 
     // Protected n8n integration routes

@@ -26,3 +26,6 @@ Schedule::command('seller-bot:sync-catalog')->everyFifteenMinutes()->withoutOver
 // Meta WABA billing: refresh payment-method state + monthly spend so the
 // admin credit limits on /admin/meta-wabas stay near-real-time.
 Schedule::command('meta-test:sync-waba-billing')->hourly()->withoutOverlapping();
+
+// Email users once when an API key is ~3 days from expiring.
+Schedule::command('api-keys:warn-expiring')->dailyAt('09:00');

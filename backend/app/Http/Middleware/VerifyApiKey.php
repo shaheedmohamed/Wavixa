@@ -57,6 +57,31 @@ class VerifyApiKey
             ], 403);
         }
 
+        // Per-key IP whitelist (exact IPs or CIDR ranges)
+        if (!$keyRecord->allowsIp($request->ip())) {
+            $this->logRequest($request, $keyRecord, 403, 0, 0, 0, 'IP not allowed');
+            FraudDetectionService::report('api_key_ip_blocked', 'high', 'API key used from a non-whitelisted IP', [
+                'endpoint' => $request->path(),
+                'api_key_id' => $keyRecord->id,
+                'ip' => $request->ip(),
+            ]);
+            return response()->json([
+                'success' => false,
+                'message' => 'This API key is not allowed from your IP address',
+            ], 403);
+        }
+
+        // Scope enforcement — NULL/empty permissions keeps legacy full access
+        $capability = $this->requiredCapability($request);
+        if ($capability && !$keyRecord->hasScope($capability)) {
+            $this->logRequest($request, $keyRecord, 403, 0, 0, 0, 'Missing scope: ' . $capability);
+            return response()->json([
+                'success' => false,
+                'message' => 'This API key does not have the required permission',
+                'required_scope' => $capability,
+            ], 403);
+        }
+
         // Update usage stats
         $keyRecord->markUsed();
 
@@ -76,6 +101,40 @@ class VerifyApiKey
         $this->logRequest($request, $keyRecord, $response->getStatusCode(), $duration, $requestSize, $responseSize, 'Success');
 
         return $response;
+    }
+
+    /**
+     * Map a /public/* route to the capability it requires. NULL means the
+     * endpoint accepts any valid key. Grant aliases live on ApiKey::hasScope —
+     * the map here only decides what each route family ASKS for.
+     */
+    private function requiredCapability(Request $request): ?string
+    {
+        $path = $request->path();
+
+        if (str_starts_with($path, 'api/public/meta/')) {
+            if ($request->isMethod('GET')) {
+                return 'meta.read';
+            }
+
+            $sub = substr($path, strlen('api/public/meta/'));
+
+            return match (true) {
+                str_starts_with($sub, 'send-bulk') => 'meta.campaigns',
+                str_starts_with($sub, 'send-order-confirmation') => 'meta.order_confirmation',
+                default => 'meta.send',
+            };
+        }
+
+        if (str_starts_with($path, 'api/public/seller-bot/')) {
+            return $request->isMethod('GET') ? 'seller_bot.read' : 'seller_bot.write';
+        }
+
+        if (preg_match('#^api/public/(whatsapp|n8n|telegram|messenger)(/|$)#', $path)) {
+            return $request->isMethod('GET') ? 'legacy.read' : 'legacy.send';
+        }
+
+        return null;
     }
 
     /**

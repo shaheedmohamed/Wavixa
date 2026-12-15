@@ -1,5 +1,57 @@
 # Wavixa Project Notes
 
+## API Keys → External Platform Integration (2026-12-15)
+
+Full self-serve integration system for the official Meta Cloud API — users mint
+keys on `/meta/connect` (embedded card) or `/api-keys` (full manager) and plug
+them into any external platform (stores, n8n, Zapier…).
+
+- **Number binding**: `api_keys.meta_phone_number_id` → `meta_test_phone_numbers.id`.
+  A bound key only sees/sends from its number — `resolvePhoneNumber` forces the
+  bound number over any `phone_number_id` param, and `numbers`, `templates`
+  (filtered to the bound WABA), `messages/{id}`, `campaigns/{id}`,
+  `order-confirmation/{ref}` all apply the bound filter. NULL = all numbers.
+- **Scopes** (`api_keys.permissions`, JSON): catalog on `ApiKey::SCOPE_CATALOG`
+  (`meta.read`, `meta.send`, `meta.campaigns`, `meta.order_confirmation`,
+  `seller_bot`, legacy `send_messages`/`read_*`/`use_webhooks`, `*`).
+  **NULL/empty = full access** — enforcement only kicks in when a key carries a
+  non-empty list. `ApiKey::hasScope()` + `SCOPE_GRANTS` map route capability →
+  accepted tokens; aliases are deliberately generous so live keys keep working
+  (verified against api_logs: key 30 `meta.send`+`meta.order_confirmation`
+  exercises reads + seller-bot writes; key 31 `send_messages` sends templates —
+  both pass untouched). `VerifyApiKey::requiredCapability()` maps
+  `/public/meta|seller-bot|whatsapp|n8n|telegram|messenger` paths to
+  capabilities; unofficial prefixes need the legacy tokens so meta-scoped keys
+  can't escape into the engine API.
+- **Per-key rate limit** (`api_keys.rate_limit`, NULL=60/min): the `api-key`
+  RateLimiter resolves the key record itself — `throttle:` runs BEFORE
+  VerifyApiKey in middleware priority, so `$request->attributes->get('api_key')`
+  is empty there. Keyed by `apikey-<id>`.
+- **IP whitelist** (`api_keys.allowed_ips`, JSON of IPs/CIDRs) enforced in
+  VerifyApiKey via `IpUtils::checkIp`.
+- **Outbound webhooks**: `webhook_url` + `webhook_secret` (`whsec_*`, shown
+  once) + `webhook_events` (null=all; `message.received`, `message.status`).
+  `ApiKeyWebhookService::dispatch()` is called inside
+  `MetaTestMessagingService::storeIncomingMessage`/`updateMessageStatus`;
+  bound keys only get their number's events. `DeliverApiKeyWebhookJob` POSTs
+  `{id,event,created_at,data}` with `X-Wavixa-Event/-Delivery/-Signature
+  (sha256=HMAC over raw body)`; 5 attempts, backoff 1m/5m/30m/2h, logged in
+  `api_key_webhook_deliveries` (UI: key row → webhooks modal; test button =
+  `POST /api-keys/{id}/test-webhook` → `webhook.test`, bypasses event filter).
+- **Extra endpoints**: `GET /api-keys/scopes` (catalog), `/{id}/usage`
+  (per-day/endpoint/status stats from api_logs), `/{id}/webhook-deliveries`.
+  `index` honors `?per_page=`. `store`/`update` accept webhook_url,
+  webhook_events, allowed_ips, rate_limit, rotate_webhook_secret.
+- **Expiry warnings**: `api-keys:warn-expiring` daily 09:00 →
+  `EmailService::sendApiKeyExpiringSoon` at T-3d, stamped on
+  `api_keys.expiry_warning_sent_at` (idempotent).
+- **Docs**: `ApiDocs.vue` section 5 documents all 10 `/public/meta/*` endpoints
+  (try-it console works via EndpointCard) + webhook receiver guide
+  (PHP/Node signature verification) + client-generated Postman collection.
+- **Known prod issue found while testing (2026-12-15)**: WABA 69 (phone 65,
+  suqlive) rejects every send — Meta error 131042 "Business eligibility
+  payment issue / currency not configured". WABA 70 (phone 66) is healthy.
+
 ## Frontend Deployment
 
 The production Nginx server serves the frontend from `/var/www/Wavixa/backend/public`. After building the frontend, copy the `dist/` files into `backend/public/`.

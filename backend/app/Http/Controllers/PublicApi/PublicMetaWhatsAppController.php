@@ -49,7 +49,10 @@ class PublicMetaWhatsAppController extends Controller
      */
     public function numbers(Request $request): JsonResponse
     {
+        $boundId = $request->attributes->get('api_key')?->meta_phone_number_id;
+
         $numbers = MetaTestPhoneNumber::where('user_id', $this->getUser($request)->id)
+            ->when($boundId, fn ($q) => $q->where('id', $boundId))
             ->with('waba:id,name,meta_waba_id')
             ->orderByDesc('created_at')
             ->get()
@@ -71,7 +74,14 @@ class PublicMetaWhatsAppController extends Controller
      */
     public function templates(Request $request): JsonResponse
     {
+        // A bound key only sees its own number's WABA templates.
+        $boundId = $request->attributes->get('api_key')?->meta_phone_number_id;
+        $boundWabaId = $boundId
+            ? MetaTestPhoneNumber::where('user_id', $this->getUser($request)->id)->where('id', $boundId)->value('waba_id')
+            : null;
+
         $templates = MetaTestTemplate::where('user_id', $this->getUser($request)->id)
+            ->when($boundWabaId, fn ($q) => $q->where('waba_id', $boundWabaId))
             ->orderBy('name')
             ->get()
             ->map(fn ($t) => [
@@ -333,6 +343,8 @@ class PublicMetaWhatsAppController extends Controller
     {
         $campaign = MetaTestCampaign::where('id', $id)
             ->where('user_id', $this->getUser($request)->id)
+            ->when($request->attributes->get('api_key')?->meta_phone_number_id,
+                fn ($q, $boundId) => $q->where('phone_number_id', $boundId))
             ->first();
 
         if (!$campaign) {
@@ -363,10 +375,14 @@ class PublicMetaWhatsAppController extends Controller
     public function messageStatus(Request $request, string $id): JsonResponse
     {
         $userId = $this->getUser($request)->id;
+        $boundId = $request->attributes->get('api_key')?->meta_phone_number_id;
+
+        $query = MetaTestMessage::where('user_id', $userId)
+            ->when($boundId, fn ($q) => $q->where('phone_number_id', $boundId));
 
         $message = is_numeric($id)
-            ? MetaTestMessage::where('user_id', $userId)->find($id)
-            : MetaTestMessage::where('user_id', $userId)->where('meta_message_id', $id)->first();
+            ? $query->find($id)
+            : $query->where('meta_message_id', $id)->first();
 
         if (!$message) {
             return response()->json(['success' => false, 'message' => 'Message not found.'], 404);
@@ -543,6 +559,8 @@ class PublicMetaWhatsAppController extends Controller
     {
         $confirmation = MetaTestOrderConfirmation::where('user_id', $this->getUser($request)->id)
             ->where('order_ref', $ref)
+            ->when($request->attributes->get('api_key')?->meta_phone_number_id,
+                fn ($q, $boundId) => $q->where('phone_number_id', $boundId))
             ->latest('id')
             ->first();
 

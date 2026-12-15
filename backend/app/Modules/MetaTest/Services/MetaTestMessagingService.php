@@ -704,6 +704,20 @@ class MetaTestMessagingService
 
         $this->mirrorToWhatsAppLog($message, $body);
 
+        \App\Services\ApiKeyWebhookService::dispatch($phone->user_id, 'message.received', [
+            'message_id' => $message->id,
+            'wamid' => $metaMessageId,
+            'from' => $this->normalizePhone($from),
+            'from_name' => $profileName,
+            'to' => $phone->phone_number,
+            'phone_number_id' => $phone->id,
+            'meta_phone_number_id' => $phone->meta_phone_number_id,
+            'type' => $type,
+            'body' => $body,
+            'reply_to_wamid' => $contextWamid,
+            'timestamp' => $messageData['timestamp'] ?? null,
+        ], $phone->id);
+
         return $message;
     }
 
@@ -748,6 +762,16 @@ class MetaTestMessagingService
         }
 
         $message->update($updates);
+
+        \App\Services\ApiKeyWebhookService::dispatch((int) $message->user_id, 'message.status', [
+            'message_id' => $message->id,
+            'wamid' => $metaMessageId,
+            'status' => $status,
+            'to' => $message->to_phone,
+            'phone_number_id' => $message->phone_number_id,
+            'pricing_category' => $meta['pricing']['category'] ?? $message->pricing_category,
+            'error' => $error,
+        ], $message->phone_number_id);
 
         // Instant local billable counter + estimated spend — drives the
         // admin spend limit between pricing_analytics syncs.

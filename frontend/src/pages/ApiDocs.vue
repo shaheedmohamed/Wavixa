@@ -402,12 +402,135 @@
             </div>
           </section>
 
-          <!-- Category 5: Scheduling & Delayed Messaging -->
+          <!-- Category 5: Official WhatsApp (Meta Cloud API) -->
+          <section id="meta-group" class="space-y-6">
+            <div class="border-b border-slate-200/80 pb-3">
+              <div class="flex items-center gap-2 flex-wrap">
+                <span class="text-xl">✅</span>
+                <h2 class="text-xl font-black text-slate-900">
+                  {{ isRTL ? '5. واتساب الرسمي — Meta Cloud API' : '5. Official WhatsApp — Meta Cloud API' }}
+                </h2>
+                <button
+                  @click="downloadPostman"
+                  class="ml-auto inline-flex items-center gap-1.5 px-3 py-1.5 bg-orange-500 hover:bg-orange-600 text-white text-[11px] font-black rounded-lg transition-all"
+                >
+                  <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M12 4v12m0 0l-4-4m4 4l4-4" /></svg>
+                  {{ isRTL ? 'تحميل Postman Collection' : 'Download Postman Collection' }}
+                </button>
+              </div>
+              <p class="text-xs text-slate-500 font-medium mt-1">
+                {{ isRTL
+                  ? 'واجهة الواتساب الرسمية من ميتا — إرسال قوالب، حملات، وبطاقات تأكيد الطلبات. أنشئ مفتاحاً من /meta/connect واربطه برقم معين؛ المفتاح المربوط لا يشوف ولا يرسل إلا من رقمه. كل الردود JSON بصيغة { success, data, message }.'
+                  : 'Meta\'s official WhatsApp interface — templates, bulk campaigns, and order-confirmation cards. Create a key at /meta/connect and bind it to a number; a bound key can only see and send from its own number. All responses are JSON shaped { success, data, message }.' }}
+              </p>
+            </div>
+
+            <div v-for="ep in metaEndpoints" :key="ep.id" :id="ep.id" class="scroll-mt-24">
+              <EndpointCard :endpoint="ep" :api-key="apiKey" :base-url="baseUrl" />
+            </div>
+
+            <!-- Outbound webhooks -->
+            <div id="meta-webhooks" class="scroll-mt-24 bg-white rounded-3xl border border-slate-200/80 p-6 sm:p-8 shadow-xs space-y-5">
+              <div class="flex items-center gap-2">
+                <span class="text-xl">🔔</span>
+                <h3 class="text-lg font-black text-slate-900">
+                  {{ isRTL ? 'استقبال الأحداث لحظياً على سيرفرك' : 'Receive Real-Time Events on Your Server' }}
+                </h3>
+              </div>
+              <p class="text-xs sm:text-sm text-slate-500 font-medium leading-relaxed">
+                {{ isRTL
+                  ? 'اضبط webhook_url على المفتاح (من /meta/connect أو /api-keys) وسنرسل لك POST موقّع بـ HMAC-SHA256 عند وصول رسالة أو تغيّر حالة التسليم. المفتاح المربوط برقم يستقبل أحداث رقمه فقط. أعد المحاولة حتى 5 مرات بفواصل متصاعدة (1د، 5د، 30د، 2س).'
+                  : 'Set webhook_url on the key (from /meta/connect or /api-keys) and we will POST HMAC-SHA256-signed events for incoming messages and delivery status changes. A number-bound key only receives its own number\'s events. Retried up to 5 times with backoff (1m, 5m, 30m, 2h).' }}
+              </p>
+
+              <div class="grid md:grid-cols-2 gap-4">
+                <div>
+                  <h4 class="text-xs font-black text-slate-400 uppercase tracking-wider mb-2">{{ isRTL ? 'الترويسات المرسلة' : 'Sent Headers' }}</h4>
+                  <div class="bg-slate-950 rounded-2xl p-4 text-left" dir="ltr">
+                    <pre class="text-xs font-mono text-emerald-400 leading-relaxed overflow-x-auto">X-Wavixa-Event: message.status
+X-Wavixa-Delivery: 581
+X-Wavixa-Signature: sha256=&lt;hmac&gt;
+Content-Type: application/json</pre>
+                  </div>
+                </div>
+                <div>
+                  <h4 class="text-xs font-black text-slate-400 uppercase tracking-wider mb-2">{{ isRTL ? 'الأحداث' : 'Events' }}</h4>
+                  <div class="space-y-2 text-xs">
+                    <div class="flex items-center gap-2 text-slate-700">
+                      <code class="font-mono text-indigo-600 font-bold bg-indigo-50 px-2 py-0.5 rounded" dir="ltr">message.received</code>
+                      <span>{{ isRTL ? 'رسالة واردة من عميل' : 'Incoming customer message' }}</span>
+                    </div>
+                    <div class="flex items-center gap-2 text-slate-700">
+                      <code class="font-mono text-indigo-600 font-bold bg-indigo-50 px-2 py-0.5 rounded" dir="ltr">message.status</code>
+                      <span>{{ isRTL ? 'تغيّر حالة التسليم (sent/delivered/read/failed)' : 'Delivery status change (sent/delivered/read/failed)' }}</span>
+                    </div>
+                    <div class="flex items-center gap-2 text-slate-700">
+                      <code class="font-mono text-indigo-600 font-bold bg-indigo-50 px-2 py-0.5 rounded" dir="ltr">webhook.test</code>
+                      <span>{{ isRTL ? 'اختبار من لوحة التحكم' : 'Dashboard test ping' }}</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div>
+                <h4 class="text-xs font-black text-slate-400 uppercase tracking-wider mb-2">{{ isRTL ? 'شكل الحمولة (Payload)' : 'Payload Shape' }}</h4>
+                <div class="bg-slate-950 rounded-2xl p-4 text-left" dir="ltr">
+                  <pre class="text-xs font-mono text-emerald-400 leading-relaxed overflow-x-auto">{
+  "id": "evt_9f2ka...",
+  "event": "message.received",
+  "created_at": "2026-12-15T10:22:00+00:00",
+  "data": {
+    "message_id": 4521,
+    "wamid": "wamid.HBgM...",
+    "from": "201012345678",
+    "from_name": "Ahmed",
+    "to": "+20 10 98503107",
+    "phone_number_id": 65,
+    "type": "text",
+    "body": "السلام عليكم"
+  }
+}</pre>
+                </div>
+              </div>
+
+              <div class="grid md:grid-cols-2 gap-4">
+                <div>
+                  <h4 class="text-xs font-black text-slate-400 uppercase tracking-wider mb-2">{{ isRTL ? 'التحقق من التوقيع — PHP' : 'Verify the Signature — PHP' }}</h4>
+                  <div class="bg-slate-950 rounded-2xl p-4 text-left" dir="ltr">
+                    <pre class="text-[11px] font-mono text-sky-300 leading-relaxed overflow-x-auto">$body = file_get_contents('php://input');
+$sig = $_SERVER['HTTP_X_WAVIXA_SIGNATURE'] ?? '';
+$expected = 'sha256=' . hash_hmac('sha256', $body, $webhookSecret);
+if (!hash_equals($expected, $sig)) {
+    http_response_code(401); exit;
+}</pre>
+                  </div>
+                </div>
+                <div>
+                  <h4 class="text-xs font-black text-slate-400 uppercase tracking-wider mb-2">{{ isRTL ? 'التحقق من التوقيع — Node.js' : 'Verify the Signature — Node.js' }}</h4>
+                  <div class="bg-slate-950 rounded-2xl p-4 text-left" dir="ltr">
+                    <pre class="text-[11px] font-mono text-sky-300 leading-relaxed overflow-x-auto">const crypto = require('crypto');
+const sig = req.headers['x-wavixa-signature'] || '';
+const expected = 'sha256=' + crypto
+  .createHmac('sha256', webhookSecret)
+  .update(rawBody).digest('hex');
+if (!crypto.timingSafeEqual(
+      Buffer.from(expected), Buffer.from(sig)))
+  return res.sendStatus(401);</pre>
+                  </div>
+                </div>
+              </div>
+              <p class="text-[11px] text-slate-400 font-bold">
+                {{ isRTL ? 'السر (webhook_secret) يظهر مرة واحدة عند إنشاء/تعديل المفتاح — احفظه. رد على الطلب بـ 200 خلال 10 ثوانٍ وإلا نعدّه فشلاً ونحاول مجدداً.' : 'The webhook_secret is shown once on create/update — store it. Answer 200 within 10s or the delivery counts as failed and retries.' }}
+              </p>
+            </div>
+          </section>
+
+          <!-- Category 6: Scheduling & Delayed Messaging -->
           <section id="scheduling-section" class="scroll-mt-24 bg-white rounded-3xl border border-slate-200/80 p-6 sm:p-8 shadow-xs">
             <div class="flex items-center gap-2 mb-3">
               <span class="text-xl">⏱️</span>
               <h2 class="text-xl font-black text-slate-900">
-                {{ isRTL ? '5. جدولة وتأخير إرسال الرسائل' : '5. Message Scheduling & Delays' }}
+                {{ isRTL ? '6. جدولة وتأخير إرسال الرسائل' : '6. Message Scheduling & Delays' }}
               </h2>
             </div>
             <p class="text-xs sm:text-sm text-slate-500 font-medium leading-relaxed mb-6">
@@ -448,7 +571,7 @@
             <div class="flex items-center gap-2 mb-3">
               <span class="text-xl">🔔</span>
               <h2 class="text-xl font-black text-slate-900">
-                {{ isRTL ? '6. خطافات الويب (Webhooks)' : '6. Real-Time Webhooks' }}
+                {{ isRTL ? '7. خطافات الويب (Webhooks)' : '7. Real-Time Webhooks' }}
               </h2>
             </div>
             <p class="text-xs sm:text-sm text-slate-500 font-medium leading-relaxed mb-6">
@@ -504,7 +627,7 @@
             <div class="flex items-center gap-2 mb-3">
               <span class="text-xl">💻</span>
               <h2 class="text-xl font-black text-slate-900">
-                {{ isRTL ? '7. أمثلة كاملة بلغات البرمجة (Ready Code Snippets)' : '7. Ready Code SDKs & Examples' }}
+                {{ isRTL ? '8. أمثلة كاملة بلغات البرمجة (Ready Code Snippets)' : '8. Ready Code SDKs & Examples' }}
               </h2>
             </div>
             <p class="text-xs sm:text-sm text-slate-500 font-medium leading-relaxed mb-6">
@@ -598,7 +721,7 @@ print(response.json())</pre>
             <div class="flex items-center gap-2 mb-3">
               <span class="text-xl">⚠️</span>
               <h2 class="text-xl font-black text-slate-900">
-                {{ isRTL ? '8. رموز الأخطاء والحلول السريعة' : '8. HTTP Status Codes & Troubleshooting' }}
+                {{ isRTL ? '9. رموز الأخطاء والحلول السريعة' : '9. HTTP Status Codes & Troubleshooting' }}
               </h2>
             </div>
             <p class="text-xs sm:text-sm text-slate-500 font-medium leading-relaxed mb-6">
@@ -746,6 +869,25 @@ export default {
           { id: 'create-pairing-session', title_ar: 'إنشاء جلسة QR Pairing', title_en: 'Create Pairing Session' },
           { id: 'get-pairing-status', title_ar: 'جلب حالة الـ QR والاتصال', title_en: 'Check Pairing Status' },
           { id: 'delete-pairing-session', title_ar: 'حذف/فصل جلسة الـ QR', title_en: 'Delete Pairing Session' },
+        ],
+      },
+      {
+        id: 'cat-meta',
+        title_ar: 'واتساب الرسمي (Meta Cloud API)',
+        title_en: 'Official WhatsApp (Meta Cloud API)',
+        icon: '✅',
+        items: [
+          { id: 'meta-numbers', title_ar: 'الأرقام المتصلة', title_en: 'List Connected Numbers' },
+          { id: 'meta-templates', title_ar: 'القوالب المعتمدة', title_en: 'List Templates' },
+          { id: 'meta-usage', title_ar: 'تقرير الاستهلاك والفواتير', title_en: 'Usage & Billing Report' },
+          { id: 'meta-send-message', title_ar: 'إرسال رسالة نصية', title_en: 'Send Text Message' },
+          { id: 'meta-send-template', title_ar: 'إرسال قالب معتمد', title_en: 'Send Template Message' },
+          { id: 'meta-send-bulk', title_ar: 'حملة إرسال جماعي', title_en: 'Bulk Campaign Send' },
+          { id: 'meta-send-order-confirmation', title_ar: 'بطاقة تأكيد طلب', title_en: 'Order Confirmation Card' },
+          { id: 'meta-order-status', title_ar: 'حالة تأكيد الطلب', title_en: 'Order Confirmation Status' },
+          { id: 'meta-campaign-status', title_ar: 'حالة الحملة', title_en: 'Campaign Status' },
+          { id: 'meta-message-status', title_ar: 'حالة الرسالة', title_en: 'Message Status' },
+          { id: 'meta-webhooks', title_ar: 'استقبال الأحداث (Webhooks)', title_en: 'Inbound Event Webhooks' },
         ],
       },
     ];
@@ -1296,6 +1438,334 @@ export default {
       },
     ];
 
+    // ===== Official WhatsApp Cloud API (Meta) =====
+    // Scoped keys: a key bound to a phone number only sees that number's data
+    // and can only send from it. The `phone_number_id` param below is the local
+    // row id OR Meta's numeric id — bound keys ignore it entirely.
+    const metaHeaders = [
+      { name: 'X-API-Key', value: 'wav_live_...', required: true },
+      { name: 'Accept', value: 'application/json', required: true },
+    ];
+
+    const metaEndpoints = [
+      {
+        id: 'meta-numbers',
+        title_ar: 'قائمة أرقام واتساب الرسمية المتصلة',
+        title_en: 'List Connected Meta Numbers',
+        method: 'GET',
+        url: '/public/meta/numbers',
+        badge_ar: 'أرقام',
+        badge_en: 'Numbers',
+        description_ar: 'يعيد كل أرقام الواتساب الرسمية (Meta Cloud API) المتصلة بحسابك. لو المفتاح مربوط برقم معين، هيعيد الرقم ده بس.',
+        description_en: 'Returns every official WhatsApp (Meta Cloud API) number connected to your account. A key bound to a number only returns that number.',
+        headers: metaHeaders,
+        parameters: [],
+        requestExample: {},
+        responseExample: {
+          success: true,
+          data: [
+            { id: 65, meta_phone_number_id: '1528374727019057', phone_number: '+20 10 98503107', display_name: 'SuqLive Store', status: 'CONNECTED', waba_id: 69 },
+          ],
+        },
+        errors: [],
+        note_ar: 'استخدم id أو meta_phone_number_id في خانة phone_number_id عند الإرسال — أو اربط المفتاح بالرقم من لوحة التحكم.',
+        note_en: 'Use id or meta_phone_number_id as phone_number_id when sending — or bind the key to a number on the dashboard.',
+      },
+      {
+        id: 'meta-templates',
+        title_ar: 'قائمة قوالب الرسائل المعتمدة من ميتا',
+        title_en: 'List Approved Message Templates',
+        method: 'GET',
+        url: '/public/meta/templates',
+        badge_ar: 'قوالب',
+        badge_en: 'Templates',
+        description_ar: 'يعيد قوالب الرسائل المتزامنة من حساب واتساب للأعمال (WABA) — الاسم، الحالة، التصنيف واللغة. القوالب المعتمدة (APPROVED) هي الوحيدة القابلة للإرسال خارج نافذة 24 ساعة.',
+        description_en: 'Returns message templates synced from your WhatsApp Business Account — name, status, category and language. Only APPROVED templates can be sent outside the 24-hour window.',
+        headers: metaHeaders,
+        parameters: [],
+        requestExample: {},
+        responseExample: {
+          success: true,
+          data: [
+            { id: 59, name: 'order_confirm', category: 'UTILITY', language: 'ar', status: 'APPROVED', waba_id: 70 },
+          ],
+        },
+        errors: [],
+      },
+      {
+        id: 'meta-usage',
+        title_ar: 'تقرير استهلاك الرسائل والفوترة',
+        title_en: 'Messaging Usage & Billing Report',
+        method: 'GET',
+        url: '/public/meta/usage',
+        badge_ar: 'فوترة',
+        badge_en: 'Billing',
+        description_ar: 'إحصائيات استهلاك المحادثات من ميتا (عدد المحادثات لكل تصنيف تسعير) مع تقدير التكلفة محلياً. يفيد في متابعة الفواتير وحدود الإنفاق.',
+        description_en: 'Conversation consumption stats from Meta (volumes per pricing category) paired with a local cost estimate — for billing and spend-limit monitoring.',
+        headers: metaHeaders,
+        parameters: [
+          { name: 'from', type: 'string', required: false, description_ar: 'بداية الفترة (Y-m-d). الافتراضي: بداية الشهر الحالي', description_en: 'Period start (Y-m-d). Default: current month start', placeholder: '2026-12-01' },
+          { name: 'to', type: 'string', required: false, description_ar: 'نهاية الفترة (Y-m-d)', description_en: 'Period end (Y-m-d)', placeholder: '2026-12-31' },
+          { name: 'phone_number_id', type: 'string', required: false, description_ar: 'رقم محلي أو Meta id لتحديد رقم معين (المفتاح المربوط يتجاهله)', description_en: 'Local id or Meta id to pick a number (ignored on bound keys)' },
+        ],
+        requestExample: {},
+        responseExample: {
+          success: true,
+          data: {
+            period: { from: '2026-12-01', to: '2026-12-14' },
+            conversations: { SERVICE: 1240, UTILITY: 310, MARKETING: 0, AUTHENTICATION: 0 },
+            estimated_cost: { amount: 12.44, currency: 'USD', source: 'estimate' },
+          },
+        },
+        errors: [],
+      },
+      {
+        id: 'meta-send-message',
+        title_ar: 'إرسال رسالة نصية (واتساب رسمي)',
+        title_en: 'Send Text Message (official)',
+        method: 'POST',
+        url: '/public/meta/send-message',
+        badge_ar: 'إرسال',
+        badge_en: 'Send',
+        description_ar: 'يرسل رسالة نصية حرة عبر WhatsApp Cloud API. تعمل فقط داخل نافذة خدمة العملاء (24 ساعة من آخر رسالة من العميل) — خارجها استخدم send-template أو مرّر template كبديل تلقائي.',
+        description_en: 'Sends a free-form text via the WhatsApp Cloud API. Works only inside the 24h customer-service window — outside it use send-template, or pass template as an automatic fallback.',
+        headers: [
+          { name: 'X-API-Key', value: 'wav_live_...', required: true },
+          { name: 'Content-Type', value: 'application/json', required: true },
+        ],
+        parameters: [
+          { name: 'to', type: 'string', required: true, description_ar: 'رقم العميل بكود الدولة بدون +', description_en: 'Recipient number with country code, no +', placeholder: '201012345678' },
+          { name: 'message', type: 'string', required: true, description_ar: 'نص الرسالة (حتى 4096 حرف)', description_en: 'Message body (up to 4096 chars)', placeholder: 'مرحباً! طلبك في الطريق' },
+          { name: 'phone_number_id', type: 'string', required: false, description_ar: 'معرف الرقم المرسل — اختياري، المفتاح المربوط يفرض رقمه', description_en: 'Sender number id — optional; bound keys force their number' },
+          { name: 'template', type: 'string', required: false, description_ar: 'اسم/معرف قالب معتمد يُرسل تلقائياً لو نافذة الـ24 ساعة مغلقة', description_en: 'Approved template sent automatically when the 24h window is closed' },
+        ],
+        requestExample: { to: '201012345678', message: 'مرحباً! تم شحن طلبك رقم 95412 🚚' },
+        responseExample: {
+          success: true,
+          data: { id: 1201, meta_message_id: 'wamid.HBgM...', status: 'sent', to: '201012345678' },
+        },
+        errors: [
+          { status: 402, message_ar: 'تجاوز حد الإنفاق المحدد للـ WABA', message_en: 'WABA spend limit reached' },
+          { status: 403, message_ar: 'المفتاح لا يملك صلاحية meta.send', message_en: 'Key lacks the meta.send scope' },
+          { status: 422, message_ar: 'نافذة الـ24 ساعة مغلقة ولم يُمرر قالب بديل', message_en: '24h window closed and no template fallback given' },
+        ],
+        note_ar: 'بعد الإرسال تصل حالات التسليم (sent → delivered → read) على الـ webhook المضبوط على المفتاح فوراً.',
+        note_en: 'After sending, delivery statuses (sent → delivered → read) arrive instantly on the webhook configured on the key.',
+      },
+      {
+        id: 'meta-send-template',
+        title_ar: 'إرسال قالب معتمد (يشتغل خارج نافذة 24 ساعة)',
+        title_en: 'Send Approved Template (works outside 24h window)',
+        method: 'POST',
+        url: '/public/meta/send-template',
+        badge_ar: 'إرسال',
+        badge_en: 'Send',
+        description_ar: 'يرسل قالب رسائل معتمد من ميتا — الطريقة الوحيدة لمراسلة عميل لم يراسلك منذ أكثر من 24 ساعة.',
+        description_en: 'Sends a Meta-approved template — the only way to reach a customer who last messaged you over 24 hours ago.',
+        headers: [
+          { name: 'X-API-Key', value: 'wav_live_...', required: true },
+          { name: 'Content-Type', value: 'application/json', required: true },
+        ],
+        parameters: [
+          { name: 'to', type: 'string', required: true, description_ar: 'رقم العميل بكود الدولة', description_en: 'Recipient number with country code', placeholder: '201012345678' },
+          { name: 'template', type: 'string', required: true, description_ar: 'اسم القالب أو المعرف المحلي', description_en: 'Template name or local id', placeholder: 'order_confirm' },
+          { name: 'language', type: 'string', required: false, description_ar: 'كود اللغة (ar, en...). الافتراضي لغة القالب', description_en: 'Language code (ar, en...). Defaults to template language' },
+          { name: 'variables', type: 'array', required: false, description_ar: 'قيم مختصرة لمتغيرات {{1}}..{{n}} في نص القالب', description_en: 'Shorthand values for body {{1}}..{{n}} variables' },
+          { name: 'components', type: 'array', required: false, description_ar: 'بنية components الخام لواجهة ميتا (بديلة عن variables)', description_en: 'Raw WhatsApp components array (alternative to variables)' },
+        ],
+        requestExample: { to: '201012345678', template: 'order_confirm', variables: ['أحمد', '95412', 'قمصان ×2', '850 جنيه'] },
+        responseExample: {
+          success: true,
+          data: { id: 1205, meta_message_id: 'wamid.HBgM...', status: 'sent', template: 'order_confirm' },
+        },
+        errors: [
+          { status: 404, message_ar: 'القالب غير موجود أو غير معتمد', message_en: 'Template not found or not approved' },
+          { status: 422, message_ar: 'بيانات ناقصة أو متغيرات القالب غير مكتملة', message_en: 'Missing data or incomplete template variables' },
+        ],
+      },
+      {
+        id: 'meta-send-bulk',
+        title_ar: 'حملة إرسال جماعي (حتى 50,000 مستلم)',
+        title_en: 'Bulk Campaign (up to 50k recipients)',
+        method: 'POST',
+        url: '/public/meta/send-bulk',
+        badge_ar: 'حملات',
+        badge_en: 'Campaigns',
+        description_ar: 'ينشئ حملة إرسال جماعي بقالب أو نص، مع تباعد آمن بين الرسائل وحالات تسليم لكل مستلم. يتطلب صلاحية meta.campaigns.',
+        description_en: 'Creates a bulk campaign with a template or text, paced delivery, and per-recipient delivery statuses. Requires the meta.campaigns scope.',
+        headers: [
+          { name: 'X-API-Key', value: 'wav_live_...', required: true },
+          { name: 'Content-Type', value: 'application/json', required: true },
+        ],
+        parameters: [
+          { name: 'name', type: 'string', required: false, description_ar: 'اسم الحملة للتتبع', description_en: 'Campaign name for tracking' },
+          { name: 'template', type: 'string', required: false, description_ar: 'قالب معتمد (مطلوب لو لا يوجد text)', description_en: 'Approved template (required unless text given)' },
+          { name: 'text', type: 'string', required: false, description_ar: 'نص حر — يعمل فقط لمستلمين داخل نافذة 24 ساعة', description_en: 'Free text — only reaches recipients inside the 24h window' },
+          { name: 'delay_seconds', type: 'integer', required: false, description_ar: 'فاصل بين الرسائل (1-120 ثانية)', description_en: 'Gap between sends (1-120s)' },
+          { name: 'recipients', type: 'array', required: true, description_ar: 'مصفوفة {phone, name?, variables?, text?} — حتى 50,000', description_en: 'Array of {phone, name?, variables?, text?} — up to 50k' },
+        ],
+        requestExample: {
+          name: 'December offers',
+          template: 'promo_generic_u',
+          delay_seconds: 5,
+          recipients: [
+            { phone: '201012345678', name: 'أحمد', variables: ['أحمد'] },
+            { phone: '201155566677', name: 'سارة', variables: ['سارة'] },
+          ],
+        },
+        responseExample: {
+          success: true,
+          data: { campaign_id: 42, queued: 2, status: 'processing' },
+        },
+        errors: [
+          { status: 403, message_ar: 'المفتاح لا يملك صلاحية meta.campaigns', message_en: 'Key lacks the meta.campaigns scope' },
+          { status: 422, message_ar: 'لا يوجد template ولا text', message_en: 'Neither template nor text provided' },
+        ],
+      },
+      {
+        id: 'meta-send-order-confirmation',
+        title_ar: 'بطاقة تأكيد طلب تفاعلية (أزرار تأكيد/إلغاء)',
+        title_en: 'Interactive Order-Confirmation Card',
+        method: 'POST',
+        url: '/public/meta/send-order-confirmation',
+        badge_ar: 'متاجر',
+        badge_en: 'Stores',
+        description_ar: 'يرسل بطاقة تأكيد طلب بأزرار «تأكيد/إلغاء». داخل نافذة 24 ساعة تُرسل كرسالة تفاعلية مجانية؛ خارجها يُستخدم قالب order_confirm المعتمد تلقائياً. إجابة العميل تصل على callback_url بتوقيع HMAC.',
+        description_en: 'Sends an order-confirmation card with Confirm/Cancel buttons. Inside the 24h window it goes as a free interactive message; outside it falls back to the approved order_confirm template. The customer answer hits callback_url HMAC-signed.',
+        headers: [
+          { name: 'X-API-Key', value: 'wav_live_...', required: true },
+          { name: 'Content-Type', value: 'application/json', required: true },
+        ],
+        parameters: [
+          { name: 'to', type: 'string', required: true, description_ar: 'رقم العميل', description_en: 'Customer number', placeholder: '201012345678' },
+          { name: 'order_ref', type: 'string', required: true, description_ar: 'مرجع الطلب في نظامك (يُستخدم للاستعلام لاحقاً)', description_en: 'Your order reference (used for status polling)', placeholder: 'ORD-95412' },
+          { name: 'items', type: 'array', required: true, description_ar: 'أصناف الطلب: {name, qty?, price}', description_en: 'Order items: {name, qty?, price}' },
+          { name: 'total', type: 'number', required: true, description_ar: 'إجمالي الطلب', description_en: 'Order total', placeholder: '850' },
+          { name: 'customer_name', type: 'string', required: false, description_ar: 'اسم العميل', description_en: 'Customer name' },
+          { name: 'callback_url', type: 'string', required: false, description_ar: 'رابط يستقبل إجابة العميل (موقّع بـ HMAC)', description_en: 'URL that receives the customer answer (HMAC-signed)' },
+          { name: 'template', type: 'string', required: false, description_ar: 'اسم قالب بديل للنافذة المغلقة (الافتراضي order_confirm)', description_en: 'Fallback template name for closed window (default order_confirm)' },
+        ],
+        requestExample: {
+          to: '201012345678',
+          order_ref: 'ORD-95412',
+          customer_name: 'أحمد',
+          items: [{ name: 'قمصان قطن', qty: 2, price: 350 }],
+          total: 850,
+          callback_url: 'https://mystore.com/hooks/order-confirm',
+        },
+        responseExample: {
+          success: true,
+          data: { ref: 'ORD-95412', message_id: 1210, mode: 'interactive', callback_secret: 'cbsec_...' },
+        },
+        errors: [
+          { status: 403, message_ar: 'المفتاح لا يملك صلاحية meta.order_confirmation', message_en: 'Key lacks the meta.order_confirmation scope' },
+        ],
+      },
+      {
+        id: 'meta-order-status',
+        title_ar: 'الاستعلام عن حالة تأكيد الطلب',
+        title_en: 'Poll Order-Confirmation Status',
+        method: 'GET',
+        url: '/public/meta/order-confirmation/ORD-95412',
+        badge_ar: 'متاجر',
+        badge_en: 'Stores',
+        description_ar: 'يجلب حالة تأكيد طلب بمرجعه: pending → confirmed/cancelled. مثالي للـ polling لو لم تستخدم callback_url.',
+        description_en: 'Fetches an order confirmation status by your reference: pending → confirmed/cancelled. Ideal for polling when no callback_url is set.',
+        headers: metaHeaders,
+        parameters: [],
+        requestExample: {},
+        responseExample: {
+          success: true,
+          data: { ref: 'ORD-95412', status: 'confirmed', answered_at: '2026-12-14T10:22:00Z' },
+        },
+        errors: [
+          { status: 404, message_ar: 'مرجع الطلب غير موجود', message_en: 'Order reference not found' },
+        ],
+      },
+      {
+        id: 'meta-campaign-status',
+        title_ar: 'الاستعلام عن حالة حملة إرسال',
+        title_en: 'Campaign Status & Progress',
+        method: 'GET',
+        url: '/public/meta/campaigns/42',
+        badge_ar: 'حملات',
+        badge_en: 'Campaigns',
+        description_ar: 'حالة حملة جماعية: عدد المرسل/المسلَّم/المقروء/الفاشل لكل مستلم.',
+        description_en: 'Bulk campaign status: sent/delivered/read/failed counts per recipient.',
+        headers: metaHeaders,
+        parameters: [],
+        requestExample: {},
+        responseExample: {
+          success: true,
+          data: { id: 42, status: 'completed', sent: 148, delivered: 141, read: 96, failed: 7 },
+        },
+        errors: [
+          { status: 404, message_ar: 'الحملة غير موجودة', message_en: 'Campaign not found' },
+        ],
+      },
+      {
+        id: 'meta-message-status',
+        title_ar: 'الاستعلام عن حالة رسالة برقم wamid',
+        title_en: 'Message Status by wamid',
+        method: 'GET',
+        url: '/public/meta/messages/wamid.HBgM...',
+        badge_ar: 'تتبع',
+        badge_en: 'Tracking',
+        description_ar: 'يجلب حالة رسالة مرسلة عبر meta_message_id (wamid) أو المعرف المحلي: sent / delivered / read / failed مع أوقات كل حالة.',
+        description_en: 'Fetches a sent message status by meta_message_id (wamid) or local id: sent / delivered / read / failed with timestamps.',
+        headers: metaHeaders,
+        parameters: [],
+        requestExample: {},
+        responseExample: {
+          success: true,
+          data: { id: 1201, wamid: 'wamid.HBgM...', status: 'read', sent_at: '10:20', delivered_at: '10:20', read_at: '10:24' },
+        },
+        errors: [
+          { status: 404, message_ar: 'الرسالة غير موجودة', message_en: 'Message not found' },
+        ],
+      },
+    ];
+
+    const downloadPostman = () => {
+      const collection = {
+        info: {
+          name: 'Wavixa — Official WhatsApp (Meta Cloud API)',
+          description: 'Import in Postman, then set the wav_api_key variable to your key (Dashboard → Meta → Connect → API Keys).',
+          schema: 'https://schema.getpostman.com/json/collection/v2.1.0/collection.json',
+        },
+        variable: [{ key: 'base_url', value: baseUrl }, { key: 'wav_api_key', value: 'wav_...' }],
+        item: metaEndpoints.map((ep) => {
+          const [pathPart, queryPart] = ep.url.split('?');
+          return {
+            name: ep.title_en,
+            request: {
+              method: ep.method,
+              header: [
+                { key: 'X-API-Key', value: '{{wav_api_key}}' },
+                { key: 'Accept', value: 'application/json' },
+                ...(ep.method === 'POST' ? [{ key: 'Content-Type', value: 'application/json' }] : []),
+              ],
+              url: {
+                raw: `{{base_url}}${ep.url}`,
+                host: ['{{base_url}}'],
+                path: pathPart.split('/').filter(Boolean),
+                ...(queryPart ? { query: queryPart.split('&').map((q) => { const [key, value] = q.split('='); return { key, value }; }) } : {}),
+              },
+              ...(ep.method === 'POST' && Object.keys(ep.requestExample || {}).length
+                ? { body: { mode: 'raw', raw: JSON.stringify(ep.requestExample, null, 2), options: { raw: { language: 'json' } } } }
+                : {}),
+            },
+          };
+        }),
+      };
+      const blob = new Blob([JSON.stringify(collection, null, 2)], { type: 'application/json' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'wavixa-meta-api.postman_collection.json';
+      a.click();
+      URL.revokeObjectURL(a.href);
+    };
+
 
     onMounted(() => {
       // Auto prefill API key if user has stored one or query param
@@ -1318,6 +1788,8 @@ export default {
       messagingEndpoints,
       otpEndpoints,
       pairingEndpoints,
+      metaEndpoints,
+      downloadPostman,
       scrollTo,
     };
   },
