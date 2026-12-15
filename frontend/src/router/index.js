@@ -93,6 +93,7 @@ import MetaTestCampaigns from '@/pages/meta-test/MetaTestCampaigns.vue';
 import MetaTestCampaignCreate from '@/pages/meta-test/MetaTestCampaignCreate.vue';
 import MetaTestCampaignShow from '@/pages/meta-test/MetaTestCampaignShow.vue';
 import MetaOnboard from '@/pages/MetaOnboard.vue';
+import PartnerApiDocs from '@/pages/PartnerApiDocs.vue';
 
 
 const routes = [
@@ -126,6 +127,14 @@ const routes = [
     path: '/onboard/meta/:token',
     name: 'MetaOnboard',
     component: MetaOnboard,
+    meta: { requiresAuth: false },
+  },
+  {
+    // Public partner-API reference — shareable with developers who don't
+    // hold a Wavixa account.
+    path: '/partner-api-docs',
+    name: 'PartnerApiDocs',
+    component: PartnerApiDocs,
     meta: { requiresAuth: false },
   },
   {

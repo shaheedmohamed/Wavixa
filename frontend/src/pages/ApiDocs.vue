@@ -1774,7 +1774,7 @@ export default {
         requestExample: {},
         responseExample: {
           success: true,
-          data: { session_id: 12, status: 'completed', display_number: '2010XXXXXXX', meta_phone_number_id: '1042…', waba_id: '8823…', completed_at: '2026-12-15T02:10:00Z' },
+          data: { session_id: 12, status: 'completed', display_number: '2010XXXXXXX', meta_phone_number_id: '1042…', waba_id: '8823…', spend: { month_to_date: 3.2145, currency: 'USD' }, completed_at: '2026-12-15T02:10:00Z' },
         },
         errors: [
           { status: 404, message_ar: 'الجلسة غير موجودة أو ليست لمفتاحك', message_en: 'Session not found for this key' },

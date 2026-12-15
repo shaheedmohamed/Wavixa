@@ -104,6 +104,7 @@ Route::middleware(['meta-test', 'auth:sanctum'])
 
         // Partner onboarding — sessions minted by this user's API keys
         Route::get('/partner-onboarding/sessions', [MetaTestPartnerController::class, 'sessions']);
+        Route::post('/partner-onboarding/sync-spends', [MetaTestPartnerController::class, 'syncSpends']);
 
         // Messages / inbox
         Route::get('/messages', [MetaTestMessageController::class, 'index']);

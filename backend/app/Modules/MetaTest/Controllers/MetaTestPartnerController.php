@@ -16,12 +16,13 @@ class MetaTestPartnerController extends Controller
     public function sessions(): JsonResponse
     {
         $sessions = MetaOnboardingSession::where('user_id', Auth::id())
-            ->with('apiKey:id,name,prefix')
+            ->with(['apiKey:id,name,prefix', 'phoneNumber.waba'])
             ->orderByDesc('id')
             ->limit(200)
             ->get()
             ->map(function (MetaOnboardingSession $s) {
                 $s->isUsable(); // lazily flips pending→expired
+                $waba = $s->phoneNumber?->waba;
                 return [
                     'id' => $s->id,
                     'status' => $s->status,
@@ -31,6 +32,14 @@ class MetaTestPartnerController extends Controller
                     'waba_id' => $s->waba_id,
                     'meta_phone_number_id' => $s->phone_number_id,
                     'display_number' => $s->display_number,
+                    'business_name' => $waba?->name,
+                    // Exact Meta month-to-date spend (pricing_analytics, hourly sync)
+                    'spend' => $waba ? [
+                        'month_to_date' => (float) $waba->period_spend_amount,
+                        'currency' => $waba->period_spend_currency ?: 'USD',
+                        'local_estimate' => (float) $waba->period_spend_estimate,
+                        'synced_at' => $waba->period_spend_synced_at,
+                    ] : null,
                     'key_name' => $s->apiKey?->name,
                     'key_prefix' => $s->apiKey?->prefix,
                     'expires_at' => $s->expires_at,
@@ -40,5 +49,30 @@ class MetaTestPartnerController extends Controller
             });
 
         return response()->json(['success' => true, 'data' => $sessions]);
+    }
+
+    /**
+     * Force-refresh spend for every WABA that a client onboarded onto this
+     * account — pulls the current billing month live from Meta's
+     * pricing_analytics instead of waiting for the hourly sync.
+     */
+    public function syncSpends(): JsonResponse
+    {
+        $billing = app(\App\Modules\MetaTest\Services\WabaBillingService::class);
+
+        $wabas = \App\Modules\MetaTest\Models\MetaTestWaba::where('user_id', Auth::id())
+            ->whereHas('phoneNumbers', fn ($q) => $q->whereNotNull('api_key_id'))
+            ->get();
+
+        $synced = 0;
+        $failed = 0;
+        foreach ($wabas as $waba) {
+            $billing->syncSpend($waba)['success'] ?? false ? $synced++ : $failed++;
+        }
+
+        return response()->json([
+            'success' => true,
+            'data' => ['synced' => $synced, 'failed' => $failed],
+        ]);
     }
 }

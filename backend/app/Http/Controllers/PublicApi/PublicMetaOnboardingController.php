@@ -103,6 +103,7 @@ class PublicMetaOnboardingController extends Controller
         $apiKey = $this->apiKey($request);
 
         $sessions = MetaOnboardingSession::where('api_key_id', $apiKey->id)
+            ->with('phoneNumber.waba')
             ->orderByDesc('id')
             ->limit(100)
             ->get()
@@ -296,6 +297,9 @@ class PublicMetaOnboardingController extends Controller
 
     private function serializeSession(MetaOnboardingSession $s): array
     {
+        $s->loadMissing('phoneNumber.waba');
+        $waba = $s->phoneNumber?->waba;
+
         return [
             'session_id' => $s->id,
             'token' => $s->token,
@@ -305,6 +309,15 @@ class PublicMetaOnboardingController extends Controller
             'waba_id' => $s->waba_id,
             'meta_phone_number_id' => $s->phone_number_id,
             'display_number' => $s->display_number,
+            'business_name' => $waba?->name,
+            // Exact month-to-date spend from Meta's pricing_analytics feed
+            // (synced hourly by meta-test:sync-waba-billing).
+            'spend' => $waba ? [
+                'month_to_date' => (float) $waba->period_spend_amount,
+                'currency' => $waba->period_spend_currency ?: 'USD',
+                'local_estimate' => (float) $waba->period_spend_estimate,
+                'synced_at' => $waba->period_spend_synced_at,
+            ] : null,
             'error_message' => $s->error_message,
             'expires_at' => $s->expires_at,
             'completed_at' => $s->completed_at,

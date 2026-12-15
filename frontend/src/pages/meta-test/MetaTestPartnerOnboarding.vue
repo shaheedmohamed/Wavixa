@@ -95,20 +95,33 @@
 
     <!-- Onboarding sessions -->
     <div class="rounded-2xl border border-gray-100 p-5">
-      <div class="flex items-center justify-between mb-3">
+      <div class="flex items-center justify-between mb-3 gap-2 flex-wrap">
         <h4 class="text-sm font-black text-gray-900">{{ isRTL ? 'جلسات ربط العملاء' : 'Client onboarding sessions' }} <span class="text-gray-400">({{ sessions.length }})</span></h4>
-        <button @click="loadAll" class="text-[10px] font-black text-emerald-700 hover:underline">{{ isRTL ? 'تحديث' : 'Refresh' }}</button>
+        <div class="flex items-center gap-2">
+          <button @click="syncSpends" :disabled="syncing"
+            class="px-3 py-1 rounded-lg bg-emerald-50 text-emerald-700 text-[10px] font-black hover:bg-emerald-100 disabled:opacity-50">
+            {{ syncing ? '…' : (isRTL ? 'تحديث الصرف من Meta' : 'Sync spend from Meta') }}
+          </button>
+          <button @click="loadAll" class="text-[10px] font-black text-emerald-700 hover:underline">{{ isRTL ? 'تحديث' : 'Refresh' }}</button>
+        </div>
       </div>
       <div v-if="loading" class="py-6 text-center text-xs font-bold text-gray-400">…</div>
       <div v-else-if="!sessions.length" class="py-6 text-center text-xs font-bold text-gray-400">{{ isRTL ? 'مفيش جلسات لسه — الشريك بيبدأها عبر الـ API.' : 'No sessions yet — partners start them via the API.' }}</div>
       <div v-else class="space-y-2">
         <div v-for="s in sessions" :key="s.id" class="flex items-center justify-between gap-3 rounded-xl border border-gray-100 px-4 py-3 flex-wrap">
           <div class="min-w-0">
-            <p class="text-xs font-black text-gray-800 truncate">{{ s.label || (isRTL ? 'عميل بدون اسم' : 'Unnamed client') }}</p>
+            <p class="text-xs font-black text-gray-800 truncate">{{ s.label || s.business_name || (isRTL ? 'عميل بدون اسم' : 'Unnamed client') }}</p>
             <p class="text-[10px] font-bold text-gray-400" dir="ltr">{{ s.key_name }} · {{ new Date(s.created_at).toLocaleString() }}</p>
             <p v-if="s.display_number" class="text-[11px] font-black text-emerald-600 mt-0.5" dir="ltr">+{{ s.display_number }}</p>
+            <p v-if="s.business_name && s.label" class="text-[10px] font-bold text-gray-400 truncate">{{ s.business_name }}</p>
           </div>
-          <div class="flex items-center gap-2 shrink-0">
+          <div class="flex items-center gap-3 shrink-0">
+            <!-- Exact Meta month-to-date spend -->
+            <div v-if="s.spend" class="text-end">
+              <p class="text-[9px] font-black text-gray-400 uppercase tracking-widest">{{ isRTL ? 'صرف الشهر (Meta)' : 'Month spend (Meta)' }}</p>
+              <p class="text-sm font-black text-gray-900" dir="ltr">${{ s.spend.month_to_date.toFixed(4) }} <span class="text-[9px] text-gray-400">{{ s.spend.currency }}</span></p>
+              <p v-if="s.spend.local_estimate > 0" class="text-[9px] font-bold text-gray-400" dir="ltr">~${{ s.spend.local_estimate.toFixed(4) }} {{ isRTL ? 'تقدير محلي' : 'local est.' }}</p>
+            </div>
             <span :class="['px-2.5 py-1 rounded-full text-[10px] font-black', statusClass(s.status)]">{{ statusLabel(s.status) }}</span>
             <button v-if="s.status === 'pending' && s.onboarding_url" @click="copy(s.onboarding_url)"
               class="px-3 py-1 rounded-lg bg-indigo-50 text-indigo-700 text-[10px] font-black hover:bg-indigo-100">
@@ -124,7 +137,9 @@
       <h4 class="text-sm font-black text-gray-900 mb-2">{{ isRTL ? 'الربط للمطورين — 3 استدعاءات' : 'Developer quick-start — 3 calls' }}</h4>
       <pre dir="ltr" class="bg-gray-900 text-emerald-300 rounded-xl p-4 text-[11px] leading-relaxed overflow-x-auto">{{ docsSnippet }}</pre>
       <p class="mt-2 text-[10px] font-bold text-gray-400">
-        {{ isRTL ? 'التوثيق الكامل في صفحة' : 'Full reference lives in' }} <a href="/api-docs" class="text-indigo-600 font-black">/api-docs</a>
+        {{ isRTL ? 'توثيق الشركاء الكامل (شاركه مع مطورينهم):' : 'Full partner docs (share with their developers):' }}
+        <a href="/partner-api-docs" target="_blank" class="text-emerald-700 font-black">wavixa.net/partner-api-docs</a>
+        · {{ isRTL ? 'وتوثيق الإرسال العام في' : 'general sending docs at' }} <a href="/api-docs" class="text-indigo-600 font-black">/api-docs</a>
       </p>
     </div>
   </div>
@@ -136,6 +151,7 @@ import api from '@/services/api';
 import { isRTL } from '@/i18n';
 
 const loading = ref(false);
+const syncing = ref(false);
 const creating = ref(false);
 const formError = ref(null);
 const keys = ref([]);
@@ -207,6 +223,16 @@ async function loadAll() {
     sessions.value = s.data || [];
   } finally {
     loading.value = false;
+  }
+}
+
+async function syncSpends() {
+  syncing.value = true;
+  try {
+    await api.post('/meta-test/partner-onboarding/sync-spends');
+    await loadAll();
+  } finally {
+    syncing.value = false;
   }
 }
 
