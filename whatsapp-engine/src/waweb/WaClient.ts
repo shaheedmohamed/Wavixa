@@ -629,9 +629,25 @@ export class WaClient extends EventEmitter {
             decryptedAny = true;
 
             // Protocol-level payloads (history sync, key shares, edits) are
-            // not chat messages — route them to their own handlers.
-            const protocol =
-              decoded.protocolMessage || unwrapMessage(decoded).message?.protocolMessage;
+            // not chat messages — route them to their own handlers. Own-phone
+            // stanzas wrap the protocolMessage inside deviceSentMessage (and
+            // possibly ephemeral/view-once shells), so peel until it
+            // surfaces — unwrapMessage would consume the edit payload itself.
+            const PROTO_PEEL = [
+              'deviceSentMessage',
+              'ephemeralMessage',
+              'viewOnceMessage',
+              'viewOnceMessageV2',
+              'viewOnceMessageV2Extension',
+              'documentWithCaptionMessage',
+              'editedMessage',
+            ];
+            let protocol = decoded.protocolMessage;
+            for (let hop = 0, cur: any = decoded; !protocol && hop < 8; hop++) {
+              cur = PROTO_PEEL.map((w) => cur?.[w]?.message).find(Boolean);
+              if (!cur) break;
+              protocol = cur.protocolMessage;
+            }
             if (protocol?.historySyncNotification) {
               void this.handleHistorySyncNotification(protocol.historySyncNotification);
               continue;
@@ -725,6 +741,12 @@ export class WaClient extends EventEmitter {
 
             const { message: unwrapped, fromMe, destinationJid, edited } =
               unwrapMessage(decoded);
+            if (edited) {
+              logger.info(
+                { msgId, from: node.attrs.from, targetId: protocol?.key?.id },
+                'edit stanza received',
+              );
+            }
             // Forensic: attribute fromMe echoes to the originating linked
             // device (`from`/`participant` carry <account>:<device> on MD
             // fanout). Temporary — remove once the replay client is found.
@@ -815,8 +837,9 @@ export class WaClient extends EventEmitter {
               edited,
               // The protocol stanza carries its OWN message id — the key
               // inside it points at the message being edited, which is the
-              // row Laravel must update.
-              editTargetId: edited ? decoded?.protocolMessage?.key?.id : undefined,
+              // row Laravel must update. `protocol` is the same node found
+              // above (peeled through deviceSentMessage/ephemeral shells).
+              editTargetId: edited ? protocol?.key?.id : undefined,
               viewOnce: norm.viewOnce,
               poll: norm.poll,
               event: norm.event,
