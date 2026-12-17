@@ -27,7 +27,16 @@ export class WebhookDispatcher {
   // requests instead of hundreds.
   private readonly statusBuffers = new Map<
     string,
-    { ids: string[]; sessionId: string; status: string; timestamp: number; timer?: NodeJS.Timeout }
+    {
+      ids: string[];
+      sessionId: string;
+      status: string;
+      timestamp: number;
+      from?: string;
+      participant?: string;
+      recipient?: string;
+      timer?: NodeJS.Timeout;
+    }
   >();
 
   constructor(config: WebhookConfig) {
@@ -54,10 +63,24 @@ export class WebhookDispatcher {
 
   private enqueueStatusReceipt(p: WebhookEventPayload): void {
     const status = p.data.status;
-    const key = `${p.session_id}|${status}`;
+    // Status view receipts: from=status@broadcast participant=<viewer>. The
+    // buffer must stay per-(from,participant) so a batch never merges two
+    // different viewers' acks into one mis-attributed row.
+    const from = String(p.from || '');
+    const participant = String(p.data.participant || '');
+    const recipient = String(p.data.recipient || '');
+    const key = `${p.session_id}|${status}|${from}|${participant}`;
     let buf = this.statusBuffers.get(key);
     if (!buf) {
-      buf = { ids: [], sessionId: p.session_id, status, timestamp: p.timestamp };
+      buf = {
+        ids: [],
+        sessionId: p.session_id,
+        status,
+        timestamp: p.timestamp,
+        from,
+        participant,
+        recipient,
+      };
       this.statusBuffers.set(key, buf);
     }
     if (p.message_id) buf.ids.push(p.message_id);
@@ -82,6 +105,9 @@ export class WebhookDispatcher {
       userId: buf.sessionId,
       messageId: buf.ids[0],
       messageIds: buf.ids,
+      ...(buf.from ? { from: buf.from } : {}),
+      ...(buf.participant ? { participant: buf.participant } : {}),
+      ...(buf.recipient ? { recipient: buf.recipient } : {}),
       timestamp: buf.timestamp,
     });
   }

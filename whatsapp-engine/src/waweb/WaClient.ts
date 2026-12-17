@@ -107,6 +107,7 @@ export interface WaClientEvents {
     longitude?: number;
     quotedMessageId?: string;
     quotedParticipant?: string;
+    quotedRemoteJid?: string;
     adContext?: NormalizedMessage['adContext'];
     isForwarded?: boolean;
     mentionedJids?: string[];
@@ -565,6 +566,13 @@ export class WaClient extends EventEmitter {
         break;
       }
 
+      // WhatsApp now delivers contact statuses as top-level <status>
+      // stanzas (not <message>). Unhandled they were never acked — the
+      // server then stalls the whole offline backlog and can close the
+      // socket with stream:error <ack class='status'/>. Route them through
+      // the identical message pipeline: the transport ack mirrors
+      // class=node.tag so it emits <ack class='status'>.
+      case 'status':
       case 'message': {
         this.emit('stanza', node);
         // Ack immediately — decrypt/LID-resolution must not hold up the
@@ -853,6 +861,7 @@ export class WaClient extends EventEmitter {
               longitude: norm.longitude,
               quotedMessageId: norm.quotedMessageId,
               quotedParticipant: norm.quotedParticipant,
+              quotedRemoteJid: norm.quotedRemoteJid,
               adContext: norm.adContext,
               isForwarded: norm.isForwarded,
               mentionedJids: norm.mentionedJids,
@@ -3399,6 +3408,18 @@ export class WaClient extends EventEmitter {
     await this.injectE2ESessions(result);
   }
 
+  /** '#RRGGBB' / '#AARRGGBB' / number → ARGB fixed32 for status styling. */
+  private static parseArgb(color: string | number): number {
+    if (typeof color === 'number') {
+      return color > 0 ? color : 0xffffffff + Number(color) + 1;
+    }
+    let hex = color.trim().replace('#', '');
+    if (hex.length <= 6) {
+      hex = 'FF' + hex.padStart(6, '0');
+    }
+    return parseInt(hex, 16);
+  }
+
   private generateMessageId(): string {
     const data = Buffer.alloc(8 + 20 + 16);
     data.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 1000)));
@@ -3984,6 +4005,409 @@ export class WaClient extends EventEmitter {
       state.distributedTo = distributedTo;
       this.senderKeyStore.store(SenderKeyStore.name(gid, senderIdentity), state);
     }
+    return { id: msgId };
+  }
+
+  /**
+   * Post a Status update (story) — `to=status@broadcast`. Same sender-key
+   * shape as a group send: ONE skmsg ciphertext under the status sender key,
+   * plus the SenderKeyDistributionMessage fanned out pairwise in <to> nodes
+   * to every audience device that hasn't received the key yet. There is no
+   * server-side member list for a broadcast JID — the audience is defined by
+   * which devices get the `<to>` SKDM nodes (and per-contact read receipts
+   * later confirm who actually watched). `statusJidList` are account JIDs
+   * (PN or LID); LID-migrated contacts only expose devices under their @lid
+   * form, so each PN entry is resolved through the LID cache before the
+   * usync device query.
+   */
+  public async sendStatusMessage(
+    message: Record<string, unknown>,
+    opts: {
+      statusJidList: string[];
+      stanzaType?: 'text' | 'media';
+    },
+  ): Promise<{ id: string }> {
+    if (!this.creds.me) {
+      throw new Error('Not authenticated — pair the device first');
+    }
+
+    const gid = 'status@broadcast';
+    const meId = this.creds.me.id;
+    const meDevice = jidDecode(meId)?.device ?? 0;
+    const meLidUser = jidDecode(this.creds.me.lid || '')?.user;
+    // Status senders stamp under their LID identity on migrated accounts —
+    // the delivered stanza carries participant=<lid>, so the SKDM author
+    // must be the LID device or recipients key the wrong sender record.
+    const senderIdentity = meLidUser ? jidEncode(meLidUser, 'lid', meDevice) : meId;
+
+    // Audience account jids → ONE canonical form each. A PN entry for a
+    // migrated contact returns an EMPTY device list — its devices live under
+    // @lid — and mixing PN+LID forms of the same account in one stanza gets
+    // ack error 400.
+    const audience = new Set<string>();
+    for (const raw of opts.statusJidList) {
+      const user = String(raw).split('@')[0]?.split(':')[0] ?? '';
+      if (!/^\d+$/.test(user)) continue;
+      const jid = raw.includes('@') ? String(raw) : jidEncode(user, 's.whatsapp.net');
+      // Canonical form only: a cached PN→LID means the account migrated and
+      // its devices live under @lid; the reverse (LID→PN) must NOT swap —
+      // the PN form of a migrated account holds no sessions.
+      const alt = jid.endsWith('@s.whatsapp.net') ? this.lidToPnCache.get(jid) : null;
+      audience.add(alt || jid);
+    }
+    const unresolved = [...audience].filter(
+      (j) => j.endsWith('@s.whatsapp.net') && !this.lidToPnCache.has(j),
+    );
+    for (let i = 0; i < unresolved.length; i += 40) {
+      try {
+        const mapped = await this.resolveLidUsers(unresolved.slice(i, i + 40), 8_000);
+        for (const [k, v] of mapped) {
+          if (v && v.endsWith('@lid')) {
+            audience.delete(k);
+            audience.add(v);
+          }
+        }
+      } catch { /* one failed batch just leaves PN forms */ }
+    }
+
+    // Devices for the whole audience in one chunked query; own devices join
+    // so the story also renders on our other paired devices — under ONE
+    // identity form (LID for migrated accounts, else PN).
+    const deviceJids = new Set<string>();
+    try {
+      for (const d of await this.getDeviceList([...audience])) deviceJids.add(d);
+    } catch { /* device-list failures degrade to own-device-only */ }
+    const mePnJid = jidEncode(jidDecode(meId)!.user, 's.whatsapp.net');
+    const ownAccountJid = meLidUser ? jidEncode(meLidUser, 'lid') : mePnJid;
+    try {
+      for (const d of await this.getDeviceList([ownAccountJid])) deviceJids.add(d);
+    } catch { /* own-device enumeration is best-effort */ }
+    // usync never returns the primary phone for own-account queries.
+    deviceJids.add(
+      meLidUser ? jidEncode(meLidUser, 'lid', 0) : jidEncode(mePnJid.split('@')[0]!, 's.whatsapp.net', 0),
+    );
+
+    const encoded = await this.encodeWAMessage(message);
+    const { ciphertext, skdm, state } = await this.senderKeyCipher.encryptForGroup(
+      gid,
+      senderIdentity,
+      encoded,
+    );
+
+    // SKDM fan-out — pairwise enc for every audience device that never got it.
+    const distributedTo = state.distributedTo || {};
+    const targets = [...deviceJids].filter(
+      (d) => !distributedTo[d] && !d.endsWith(':99@s.whatsapp.net'),
+    );
+    const participantNodes: BinaryNode[] = [];
+    const distributedNow: string[] = [];
+    let includeDeviceIdentity = false;
+    if (targets.length) {
+      const skdmBytes = await this.encodeWAMessage({
+        senderKeyDistributionMessage: {
+          groupId: gid,
+          axolotlSenderKeyDistributionMessage: skdm,
+        },
+      });
+      await this.assertSessions(targets);
+      const encrypted = await Promise.all(
+        targets.map(async (deviceJid) => {
+          try {
+            const cipher = new SessionCipher(this.signalStore, deviceJid);
+            const { type, body } = await cipher.encrypt(skdmBytes);
+            return { deviceJid, type, body };
+          } catch (e) {
+            logger.debug({ deviceJid, err: e }, 'status skdm encrypt failed for device');
+            return null;
+          }
+        }),
+      );
+      for (const item of encrypted) {
+        if (!item) continue;
+        if (item.type === 'pkmsg') includeDeviceIdentity = true;
+        participantNodes.push({
+          tag: 'to',
+          attrs: { jid: item.deviceJid },
+          content: [{ tag: 'enc', attrs: { v: '2', type: item.type }, content: item.body }],
+        });
+        distributedNow.push(item.deviceJid);
+      }
+    }
+
+    const msgId = this.generateMessageId();
+    this.cacheSentMessage(
+      msgId,
+      gid,
+      message,
+      opts.stanzaType ?? (message.conversation || message.extendedTextMessage ? 'text' : 'media'),
+    );
+
+    const content: BinaryNode[] = [];
+    if (participantNodes.length) {
+      content.push({ tag: 'participants', attrs: {}, content: participantNodes });
+    }
+    content.push({ tag: 'enc', attrs: { v: '2', type: 'skmsg' }, content: ciphertext });
+    if (includeDeviceIdentity && this.creds.account) {
+      const account = { ...(this.creds.account as Record<string, unknown>) };
+      if (!account.accountSignatureKey || !(account.accountSignatureKey as Buffer).length) {
+        account.accountSignatureKey = null;
+      }
+      content.push({
+        tag: 'device-identity',
+        attrs: {},
+        content: await WaProto.encodeADVSignedDeviceIdentity(account),
+      });
+    }
+
+    const stanza: BinaryNode = {
+      tag: 'message',
+      attrs: {
+        id: msgId,
+        to: gid,
+        type:
+          opts.stanzaType ??
+          (message.conversation || message.extendedTextMessage ? 'text' : 'media'),
+      },
+      content,
+    };
+    logger.info(
+      {
+        msgId,
+        audience: audience.size,
+        devices: deviceJids.size,
+        skdmTargets: targets.length,
+        senderIdentity,
+      },
+      'outgoing status stanza',
+    );
+    await this.query(stanza, 25_000);
+    // Mark the SKDM delivered only after the server acked the stanza —
+    // same burn-guard as group sends.
+    if (distributedNow.length) {
+      for (const d of distributedNow) distributedTo[d] = true;
+      state.distributedTo = distributedTo;
+      this.senderKeyStore.store(SenderKeyStore.name(gid, senderIdentity), state);
+    }
+    return { id: msgId };
+  }
+
+  /**
+   * Status media upload + broadcast — encrypts and uploads the bytes exactly
+   * like a 1:1 media send, then relays the built message through
+   * sendStatusMessage. Audio statuses need ptt+backgroundColor to render on
+   * phones (Baileys #2633): callers pass those via `extra`.
+   */
+  public async sendStatusMediaMessage(
+    opts: {
+      type: 'image' | 'video' | 'document' | 'audio' | 'voice';
+      buffer: Buffer;
+      mimetype?: string;
+      caption?: string;
+      fileName?: string;
+      seconds?: number;
+      waveform?: Buffer;
+      backgroundColor?: string;
+      font?: number;
+      statusJidList: string[];
+    },
+  ): Promise<{ id: string }> {
+    const waType: MediaType = opts.type === 'voice' ? 'voice' : (opts.type as MediaType);
+    const mediaPath = waType === 'voice' || waType === 'audio' ? 'audio' : waType;
+
+    const enc = MediaManager.encryptMedia(opts.buffer, waType);
+    let conn = await this.getMediaConn();
+    let uploaded: { url: string; directPath: string };
+    try {
+      uploaded = await this.uploadMedia(enc.ciphertext, enc.fileEncSha256, mediaPath, conn);
+    } catch {
+      this.mediaConnCache = null;
+      conn = await this.getMediaConn(true);
+      uploaded = await this.uploadMedia(enc.ciphertext, enc.fileEncSha256, mediaPath, conn);
+    }
+
+    const base = {
+      url: uploaded.url,
+      directPath: uploaded.directPath,
+      mediaKey: enc.mediaKey,
+      mediaKeyTimestamp: Math.floor(Date.now() / 1000),
+      fileSha256: enc.fileSha256,
+      fileEncSha256: enc.fileEncSha256,
+      fileLength: enc.fileLength,
+      mimetype: opts.mimetype || 'application/octet-stream',
+      ...(opts.backgroundColor ? { backgroundArgb: WaClient.parseArgb(opts.backgroundColor) } : {}),
+      ...(opts.font !== undefined ? { font: opts.font } : {}),
+    };
+
+    let message: Record<string, unknown>;
+    switch (opts.type) {
+      case 'image':
+        message = { imageMessage: { ...base, caption: opts.caption || undefined } };
+        break;
+      case 'video':
+        message = { videoMessage: { ...base, caption: opts.caption || undefined } };
+        break;
+      case 'document':
+        message = {
+          documentMessage: {
+            ...base,
+            fileName: opts.fileName || 'document',
+            caption: opts.caption || undefined,
+          },
+        };
+        break;
+      default: {
+        let seconds = opts.seconds;
+        let waveform: Buffer | undefined =
+          opts.waveform && opts.waveform.length === 64 ? opts.waveform : undefined;
+        try {
+          if (!seconds) {
+            seconds = await MediaManager.probeDurationSeconds(opts.buffer);
+          }
+          if (!waveform) {
+            waveform = await MediaManager.computeWaveform(opts.buffer);
+          }
+        } catch (err) {
+          logger.warn({ err }, 'status audio waveform/duration derivation failed');
+        }
+        message = {
+          audioMessage: {
+            ...base,
+            ptt: opts.type === 'voice',
+            seconds: seconds || undefined,
+            waveform,
+          },
+        };
+        break;
+      }
+    }
+
+    return this.sendStatusMessage(message, {
+      statusJidList: opts.statusJidList,
+      stanzaType: 'media',
+    });
+  }
+
+  /**
+   * Status like/reaction — NOT a broadcast: WhatsApp sends these as a
+   * directed pairwise fan-out to the status poster's devices plus our own
+   * other devices (deviceSentMessage), an empty <enc skmsg/>, and
+   * <meta content_type='add_on'/>. The reaction key points at the status:
+   * remoteJid=status@broadcast, participant=poster (LID form when mapped).
+   */
+  public async sendStatusReaction(opts: {
+    posterJid: string;
+    messageId: string;
+    emoji: string;
+  }): Promise<{ id: string }> {
+    if (!this.creds.me) {
+      throw new Error('Not authenticated — pair the device first');
+    }
+    const gid = 'status@broadcast';
+    const meId = this.creds.me.id;
+    const meLidUser = jidDecode(this.creds.me.lid || '')?.user;
+
+    // Poster canonical identity — LID form when mapped. Only PN inputs get
+    // remapped: an @lid input IS already canonical (swapping to its PN twin
+    // queries a device-less identity for migrated accounts).
+    let poster = opts.posterJid.includes('@')
+      ? opts.posterJid
+      : jidEncode(opts.posterJid.replace(/\D/g, ''), 's.whatsapp.net');
+    if (poster.endsWith('@s.whatsapp.net')) {
+      try {
+        const mapped = (await this.resolveLidUsers([poster])).get(poster);
+        if (mapped && mapped.endsWith('@lid')) poster = mapped;
+      } catch { /* keep the passed form */ }
+    }
+
+    // Poster devices + our other devices (deviceSentMessage copy so our own
+    // phone shows the like we made from the CRM).
+    const deviceJids = new Set<string>();
+    for (const d of await this.getDeviceList([poster]).catch(() => [] as string[])) {
+      deviceJids.add(d);
+    }
+    const mePnJid = jidEncode(jidDecode(meId)!.user, 's.whatsapp.net');
+    const ownAccountJid = meLidUser ? jidEncode(meLidUser, 'lid') : mePnJid;
+    for (const d of await this.getDeviceList([ownAccountJid]).catch(() => [] as string[])) {
+      deviceJids.add(d);
+    }
+    deviceJids.add(
+      meLidUser ? jidEncode(meLidUser, 'lid', 0) : jidEncode(mePnJid.split('@')[0]!, 's.whatsapp.net', 0),
+    );
+
+    const reaction = {
+      reactionMessage: {
+        key: {
+          remoteJid: gid,
+          fromMe: false,
+          id: opts.messageId,
+          participant: poster,
+        },
+        text: opts.emoji,
+        senderTimestampMs: Date.now(),
+      },
+    };
+    const ownCopy = {
+      deviceSentMessage: {
+        destinationJid: gid,
+        message: reaction,
+      },
+    };
+    const posterBytes = await this.encodeWAMessage(reaction);
+    const ownBytes = await this.encodeWAMessage(ownCopy);
+
+    const meUser = jidDecode(meId)!.user;
+    const allJids = [...deviceJids];
+    await this.assertSessions(allJids);
+    const participantNodes: BinaryNode[] = [];
+    let includeDeviceIdentity = false;
+    for (const deviceJid of allJids) {
+      try {
+        const dd = jidDecode(deviceJid);
+        const isOwn = !!dd && (dd.user === meUser || (meLidUser && dd.user === meLidUser));
+        const cipher = new SessionCipher(this.signalStore, deviceJid);
+        const { type, body } = await cipher.encrypt(isOwn ? ownBytes : posterBytes);
+        if (type === 'pkmsg') includeDeviceIdentity = true;
+        participantNodes.push({
+          tag: 'to',
+          attrs: { jid: deviceJid },
+          content: [
+            {
+              tag: 'enc',
+              // decrypt-fail='hide' — devices that can't decrypt a status
+              // add-on must not surface "waiting for this message".
+              attrs: { v: '2', type, 'decrypt-fail': 'hide' },
+              content: body,
+            },
+          ],
+        });
+      } catch (e) {
+        logger.debug({ deviceJid, err: e }, 'status reaction encrypt failed for device');
+      }
+    }
+
+    const msgId = this.generateMessageId();
+    const content: BinaryNode[] = [
+      { tag: 'participants', attrs: {}, content: participantNodes },
+      { tag: 'enc', attrs: { v: '2', type: 'skmsg' } },
+      { tag: 'meta', attrs: { content_type: 'add_on' } },
+    ];
+    if (includeDeviceIdentity && this.creds.account) {
+      const account = { ...(this.creds.account as Record<string, unknown>) };
+      if (!account.accountSignatureKey || !(account.accountSignatureKey as Buffer).length) {
+        account.accountSignatureKey = null;
+      }
+      content.push({
+        tag: 'device-identity',
+        attrs: {},
+        content: await WaProto.encodeADVSignedDeviceIdentity(account),
+      });
+    }
+    const stanza: BinaryNode = {
+      tag: 'message',
+      attrs: { id: msgId, to: gid, type: 'text' },
+      content,
+    };
+    await this.query(stanza, 25_000);
     return { id: msgId };
   }
 

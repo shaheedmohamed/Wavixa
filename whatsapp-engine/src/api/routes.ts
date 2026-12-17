@@ -162,6 +162,7 @@ export function createRoutes(deps: RouteDependencies): express.Router {
             latitude: (msg as any).latitude ?? null,
             longitude: (msg as any).longitude ?? null,
             replyToId: msg.quotedMessageId,
+            replyToRemoteJid: (msg as any).quotedRemoteJid || null,
             adContext: (msg as any).adContext || null,
             isForwarded: (msg as any).isForwarded || false,
             mentionedJids: (msg as any).mentionedJids || [],
@@ -285,7 +286,14 @@ export function createRoutes(deps: RouteDependencies): express.Router {
                 message_id: id,
                 from: node.attrs.from,
                 timestamp: Math.floor(Date.now() / 1000),
-                data: { status },
+                data: {
+                  status,
+                  // Status view receipts arrive from=status@broadcast with
+                  // participant=<viewer device jid> — the viewer identity is
+                  // what the "who watched my story" sheet needs.
+                  participant: node.attrs.participant,
+                  recipient: node.attrs.recipient,
+                },
               });
             }
           } else if (node.tag === 'presence') {
@@ -1960,6 +1968,161 @@ export function createRoutes(deps: RouteDependencies): express.Router {
       ),
     );
     res.json({ success: true });
+  });
+
+  // ---- WhatsApp Status (stories) ----------------------------------------
+  // Post a status update — text or media — broadcast to status@broadcast via
+  // the sender-key + pairwise-SKDM fan-out WhatsApp uses for stories.
+  // statusJidList = audience account jids (the CRM builds it from the
+  // owner's status privacy setting + conversation list).
+  router.post('/internal/status/send', async (req: Request, res: Response) => {
+    const sessionId = String(req.body.sessionId || req.body.userId || '');
+    const statusJidList = Array.isArray(req.body.statusJidList)
+      ? req.body.statusJidList.map(String).filter(Boolean).slice(0, 2000)
+      : [];
+    const session = activeSessions.get(sessionId);
+    const sessionState = session?.getState();
+    if (!session || !session.getClient() || (sessionState !== 'READY' && sessionState !== 'CONNECTED')) {
+      res.status(409).json({
+        success: false,
+        message: `Session is not connected to WhatsApp (state: ${sessionState || 'missing'})`,
+      });
+      return;
+    }
+
+    try {
+      const msgType = String(req.body.type || 'text');
+      let result: { id: string };
+      if (msgType === 'text' || !req.body.type) {
+        const text = String(req.body.message ?? req.body.text ?? req.body.content ?? '');
+        if (!text.trim()) {
+          res.status(400).json({ success: false, message: 'text status requires a body' });
+          return;
+        }
+        const message = {
+          extendedTextMessage: {
+            text,
+            ...(req.body.backgroundColor
+              ? {
+                  backgroundArgb:
+                    typeof req.body.backgroundColor === 'number'
+                      ? req.body.backgroundColor
+                      : parseInt(
+                          'FF' + String(req.body.backgroundColor).trim().replace('#', '').padStart(6, '0'),
+                          16,
+                        ),
+                }
+              : {}),
+            ...(req.body.font !== undefined ? { font: Number(req.body.font) } : {}),
+          },
+        };
+        result = await session.sendStatusMessage(message, { statusJidList, stanzaType: 'text' });
+      } else {
+        const localFilePath =
+          typeof req.body.localFilePath === 'string' ? req.body.localFilePath : null;
+        const resolvedLocal = localFilePath ? path.resolve(localFilePath) : null;
+        let media: { buffer: Buffer; mimetype?: string };
+        if (
+          resolvedLocal &&
+          (resolvedLocal.startsWith('/var/www/WavixaCRM/backend/public/storage/crm_media/') ||
+            resolvedLocal.startsWith('/var/www/Wavixa/backend/public/storage/crm_media/')) &&
+          fs.existsSync(resolvedLocal)
+        ) {
+          media = {
+            buffer: await fs.promises.readFile(resolvedLocal),
+            mimetype: req.body.mimeType ? String(req.body.mimeType) : undefined,
+          };
+        } else {
+          media = await resolveMediaBuffer(req.body.content);
+        }
+        result = await session.sendStatusMediaMessage({
+          type: msgType as 'image' | 'video' | 'document' | 'audio' | 'voice',
+          buffer: media.buffer,
+          mimetype: req.body.mimeType ? String(req.body.mimeType) : media.mimetype,
+          caption: req.body.caption ? String(req.body.caption) : undefined,
+          fileName: req.body.fileName ? String(req.body.fileName) : undefined,
+          seconds: typeof req.body.seconds === 'number' ? req.body.seconds : undefined,
+          waveform:
+            typeof req.body.waveform === 'string' && req.body.waveform.length > 0
+              ? Buffer.from(req.body.waveform, 'base64')
+              : undefined,
+          backgroundColor: req.body.backgroundColor,
+          font: typeof req.body.font === 'number' ? req.body.font : undefined,
+          statusJidList,
+        });
+      }
+      res.json({ success: true, messageId: result.id });
+    } catch (err) {
+      const errMsg = err instanceof Error ? err.message : 'Status send failed';
+      res.status(500).json({ success: false, message: errMsg });
+    }
+  });
+
+  // Delete ("for everyone") one of OUR status updates — a REVOKE fanned out
+  // to the original audience, which the CRM stores per-status.
+  router.post('/internal/status/delete', async (req: Request, res: Response) => {
+    const sessionId = String(req.body.sessionId || req.body.userId || '');
+    const statusJidList = Array.isArray(req.body.statusJidList)
+      ? req.body.statusJidList.map(String).filter(Boolean).slice(0, 2000)
+      : [];
+    const messageId = String(req.body.messageId || '');
+    if (!messageId) {
+      res.status(400).json({ success: false, message: 'messageId is required' });
+      return;
+    }
+    const session = activeSessions.get(sessionId);
+    const sessionState = session?.getState();
+    if (!session || !session.getClient() || (sessionState !== 'READY' && sessionState !== 'CONNECTED')) {
+      res.status(409).json({
+        success: false,
+        message: `Session is not connected to WhatsApp (state: ${sessionState || 'missing'})`,
+      });
+      return;
+    }
+    try {
+      const result = await session.sendStatusMessage(
+        {
+          protocolMessage: {
+            key: { remoteJid: 'status@broadcast', fromMe: true, id: messageId },
+            type: 'REVOKE',
+          },
+        },
+        { statusJidList, stanzaType: 'text' },
+      );
+      res.json({ success: true, messageId: result.id });
+    } catch (err) {
+      const errMsg = err instanceof Error ? err.message : 'Status delete failed';
+      res.status(500).json({ success: false, message: errMsg });
+    }
+  });
+
+  // Status like/reaction — directed pairwise fan-out to the poster (not a
+  // broadcast). posterJid is the status poster's account jid.
+  router.post('/internal/status/react', async (req: Request, res: Response) => {
+    const sessionId = String(req.body.sessionId || req.body.userId || '');
+    const posterJid = String(req.body.posterJid || req.body.participant || '');
+    const messageId = String(req.body.messageId || '');
+    const emoji = String(req.body.emoji ?? '❤️');
+    if (!posterJid || !messageId) {
+      res.status(400).json({ success: false, message: 'posterJid and messageId are required' });
+      return;
+    }
+    const session = activeSessions.get(sessionId);
+    const sessionState = session?.getState();
+    if (!session || !session.getClient() || (sessionState !== 'READY' && sessionState !== 'CONNECTED')) {
+      res.status(409).json({
+        success: false,
+        message: `Session is not connected to WhatsApp (state: ${sessionState || 'missing'})`,
+      });
+      return;
+    }
+    try {
+      const result = await session.sendStatusReaction({ posterJid, messageId, emoji });
+      res.json({ success: true, messageId: result.id });
+    } catch (err) {
+      const errMsg = err instanceof Error ? err.message : 'Status reaction failed';
+      res.status(500).json({ success: false, message: errMsg });
+    }
   });
 
   // Presence subscription — WhatsApp only pushes a contact's typing

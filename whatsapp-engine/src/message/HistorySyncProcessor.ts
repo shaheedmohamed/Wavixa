@@ -45,6 +45,8 @@ export interface NormalizedMessage {
   longitude?: number;
   quotedMessageId?: string;
   quotedParticipant?: string;
+  /** contextInfo.remoteJid — 'status@broadcast' marks a reply to a status. */
+  quotedRemoteJid?: string;
   mentionedJids?: string[];
   pin?: { action: 'pin' | 'unpin'; messageId?: string; remoteJid?: string };
   /** A tap on an interactive/buttons message — id is the button's wire id. */
@@ -196,6 +198,9 @@ export function normalizeMessageContent(message: any): NormalizedMessage | null 
   const ctx = ctxs.find((c) => c?.stanzaId);
   const quotedMessageId = ctx?.stanzaId || undefined;
   const quotedParticipant = ctx?.participant || undefined;
+  // Status replies carry remoteJid=status@broadcast in contextInfo — the
+  // only wire marker distinguishing them from ordinary chat quotes.
+  const quotedRemoteJid = ctx?.remoteJid || undefined;
   // WhatsApp flags forwarded content via contextInfo.isForwarded — surface it
   // so the CRM can show the same "Forwarded" label as the official client.
   const isForwarded = ctxs.some((c) => c?.isForwarded === true) || undefined;
@@ -235,6 +240,7 @@ export function normalizeMessageContent(message: any): NormalizedMessage | null 
   const quoted = {
     quotedMessageId,
     quotedParticipant,
+    quotedRemoteJid,
     isForwarded,
     mentionedJids: mentionedJids.length ? mentionedJids : undefined,
     adContext,

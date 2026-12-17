@@ -40,6 +40,7 @@ export type MessageCallback = (msg: {
   media?: import('../message/HistorySyncProcessor.js').NormalizedMedia;
   quotedMessageId?: string;
   quotedParticipant?: string;
+  quotedRemoteJid?: string;
   raw: unknown;
 }) => void;
 export type HistorySyncCallback = (
@@ -676,6 +677,65 @@ export class Session {
       throw new Error('WhatsApp client not initialized');
     }
     return this.waClient.sendReactionMessage(to, opts);
+  }
+
+  /**
+   * Post a Status update (story) — broadcasts `to=status@broadcast` with the
+   * sender-key + SKDM pairwise fan-out the status pipeline expects.
+   * `statusJidList` = audience account jids; empty means "as far as the
+   * server-side audience allows" (still broadcast-shaped).
+   */
+  public async sendStatusMessage(
+    message: Record<string, unknown>,
+    opts: { statusJidList: string[]; stanzaType?: 'text' | 'media' },
+  ): Promise<{ id: string }> {
+    const state = this.stateMachine.getState();
+    if (state !== 'READY' && state !== 'CONNECTED') {
+      throw new Error(`Session is not connected (state: ${state})`);
+    }
+    if (!this.waClient) {
+      throw new Error('WhatsApp client not initialized');
+    }
+    return this.waClient.sendStatusMessage(message, opts);
+  }
+
+  /** Status media upload + broadcast. */
+  public async sendStatusMediaMessage(opts: {
+    type: 'image' | 'video' | 'document' | 'audio' | 'voice';
+    buffer: Buffer;
+    mimetype?: string;
+    caption?: string;
+    fileName?: string;
+    seconds?: number;
+    waveform?: Buffer;
+    backgroundColor?: string;
+    font?: number;
+    statusJidList: string[];
+  }): Promise<{ id: string }> {
+    const state = this.stateMachine.getState();
+    if (state !== 'READY' && state !== 'CONNECTED') {
+      throw new Error(`Session is not connected (state: ${state})`);
+    }
+    if (!this.waClient) {
+      throw new Error('WhatsApp client not initialized');
+    }
+    return this.waClient.sendStatusMediaMessage(opts);
+  }
+
+  /** Status like/reaction — directed pairwise fan-out to the poster. */
+  public async sendStatusReaction(opts: {
+    posterJid: string;
+    messageId: string;
+    emoji: string;
+  }): Promise<{ id: string }> {
+    const state = this.stateMachine.getState();
+    if (state !== 'READY' && state !== 'CONNECTED') {
+      throw new Error(`Session is not connected (state: ${state})`);
+    }
+    if (!this.waClient) {
+      throw new Error('WhatsApp client not initialized');
+    }
+    return this.waClient.sendStatusReaction(opts);
   }
 
   /** "Delete for everyone" — revoke one of our sent messages. */
