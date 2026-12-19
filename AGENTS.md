@@ -530,7 +530,59 @@ fired false-positive `invalid_service_signature` critical fraud alerts while sil
 dropping history chunks. Keep webhooks on loopback; never repoint them at the public
 domain.
 
-### Call bridge dial flow (2026-10) — WA Web removed per-chat call buttons
+### Voice calls INSIDE the engine (2026-12-20) — @zapo-js/voip, one QR for messages+calls
+
+Calls no longer use a second pairing. `src/voip/WaVoipAdapter.ts` wraps
+`@zapo-js/voip@1.5.1` (+ `@zapo-js/voip-media@0.4.1`) inside the engine:
+the same WhatsApp companion session that carries messages also carries
+calls. REST control plane `/internal/sessions/:id/call/{dial,answer,reject,
+hangup,mute,state}`; audio plane is a long-lived WebSocket
+`/call-ws/<sessionId>?ticket=uid.exp.hmac` (nginx `/engine-api/` proxies it
+with 3600s timeouts — silence gaps while muted must not trip the default
+60s read timeout). CRM backend `CrmCallController` issues ws tickets and
+proxies control; mobile `callService` + `CallsScreen` consume it.
+
+Hard-won call debugging knowledge (2026-12-19/20, all root-caused on production):
+
+- **`reason:"enc"` rejects mean the callee device cannot decrypt the call key**
+  — the signal session with that device is corrupt (zero chains). The phone
+  auto-rejects ~1.5s after the offer and NEVER rings; answers seen in this
+  state come from desktop companions, not the phone. Fix:
+  `POST /internal/sessions/<sid>/peer/reset` with `{"jid":"<peer>"}` wipes the
+  sessions, then send one text message — sessions rebuild fresh and the phone
+  rings. `crm.heal-stuck-sends`-style automation is NOT in place for calls:
+  if a number rejects calls with enc, run the peer reset manually.
+- **A bare-jid `<terminate>` never reaches companion devices** (zapo author:
+  "a bare user never reaches a companion"). zapo ends a ringing outgoing
+  call with one terminate to the bare peer jid, so every device that rung
+  keeps ringing as a zombie (and the callee account then rejects new calls
+  `reason:"busy"`). The adapter fans out terminate copies to every device
+  that sent a preaccept (`outgoingRingDevices` tracking in WaVoipAdapter).
+- **Reinstalling npm packages silently restores pristine dists** — debug
+  patches inside `node_modules/@zapo-js` are lost on reinstall (and they were
+  left behind once). Never patch node_modules as a fix; patch only for
+  temporary logging and reinstall the package afterwards.
+- IPv6 relay legs are fine on the production host (ping6 to FB relays ~20ms);
+  `sctp media leg follows the peer` log lines are normal election behavior.
+- The phone reports truth: a terminate carrying `audio_duration` (ms) means
+  the call really connected with two-way audio on that device.
+- Media verified end-to-end: 16kHz PCM Float32 both ways, stats counters
+  `recvCount/real/decodeErr/srtpErr` in the adapter logs.
+
+**The call-ws shared secret still lives in the legacy tree** —
+`/var/www/Wavixa/whatsapp-callbridge/.wssecret` is the fallback both the CRM
+backend (`CrmCallController::wsSecret`) and the engine (`index.ts wsSecret`)
+read when `CALL_WS_SECRET` is unset (it is unset everywhere today). Deleting
+the legacy bridge directory silently kills call audio (ticket minting 500s,
+WS upgrades 403). If the directory ever goes, move the secret into real env
+vars on BOTH sides.
+
+The legacy `whatsapp-callbridge` (Puppeteer WA Web) services are STOPPED and
+DISABLED since 2026-12-20 (`wavixa-callbridge.service`,
+`wavixa-callbridge@*.service`, `wavixa-callbridge-watch.service`). The notes
+below are kept for history only.
+
+### Call bridge dial flow (2026-10) — SUPERSEDED 2026-12-20, kept for history
 
 WhatsApp Web no longer renders "Voice call"/"Video call" icons in the chat
 header (observed 2026-10-13; only "Send call link" / "New group call" remain
