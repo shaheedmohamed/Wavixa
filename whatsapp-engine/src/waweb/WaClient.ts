@@ -751,7 +751,10 @@ export class WaClient extends EventEmitter {
                 // full stickerMessage with CDN coords. Download every tiny
                 // webp (sticker keys == image keys) and fan the local URLs out
                 // to the CRM sticker library.
-                if (Number(pdoResponse.peerDataOperationRequestType) === 1) {
+                if (
+                  Number(pdoResponse.peerDataOperationRequestType) === 1 ||
+                  pdoResponse.peerDataOperationRequestType === 'SEND_RECENT_STICKER_BOOTSTRAP'
+                ) {
                   void (async () => {
                     try {
                       const stickers: Array<{
