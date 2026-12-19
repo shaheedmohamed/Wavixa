@@ -294,6 +294,11 @@ export class WebhookDispatcher {
         userId: p.session_id,
         from: p.from,
         senderPhone: p.data.senderPhone,
+        // senderLid + fromMe were dropped here — a @lid reactor then reached
+        // Laravel as raw lid digits and split one person into two viewer
+        // rows (receipt under PN, reaction under LID).
+        senderLid: p.data.senderLid,
+        fromMe: p.data.fromMe || false,
         targetMessageId: p.data.targetMessageId,
         emoji: p.data.emoji,
         messageId: p.message_id,

@@ -1089,6 +1089,57 @@ mobile status multipart post (needs the next APK — ships in v1.0.49+).
 Verified E2E: text+image statuses → engine `outgoing status stanza`
 (audience fanout confirmed) → deleted.
 
+### "100% then nothing" — fastcgi read timeout + post_ref dedupe (2026-12-19)
+
+Second upload-killer, same endpoint: axios `onUploadProgress` hits 100%
+when nginx HAS the body — PHP then still transcodes (ffmpeg) and awaits
+the engine's WA fanout (`engineClient` timeout 75s). The stock
+`fastcgi_read_timeout` (60s, never set on `/api/crm/`) 504'd the response
+AFTER a full upload; retries then risked a duplicate story because the
+first attempt may already have fanned out. Fixes (live):
+
+- `fastcgi_read_timeout 180` + `fastcgi_send_timeout 180` on
+  `location ^~ /api/crm/`; fpm `max_execution_time 30→120` (CPU-time only,
+  rarely binds, belt-and-braces).
+- Idempotent posts — `whatsapp_statuses.post_ref` (migration
+  `2026_12_21_000001_status_post_ref`, indexed user_id+post_ref, added to
+  `$fillable` — silently dropped otherwise). The mobile statusOutbox sends
+  its job id as `post_ref` across EVERY retry; `postStatus` dedupes within
+  6h → `['success'=>true,'deduped'=>true,'status'=>$existing]` instead of
+  re-fanning out. Verified E2E: two posts, one ref → one row.
+- Pending statuses play in the «حالتي» viewer (WhatsApp-style): outbox
+  jobs become synthetic `StatusItem`s (`pending:true`, `job_id`, negative
+  ids) prepended in `openMine`; StatusViewer subscribes via
+  `useSyncExternalStore(statusOutbox.subscribe, statusOutbox.get)` —
+  upload overlay (spinner/pct/retry pill), progress bar mirrors upload
+  pct, viewer-count bottom bar swaps to the pending state, ellipsis →
+  cancel-posting, auto-advance halted while pending. `pct>=100` shows
+  «جاري النشر…» everywhere (body uploaded ≠ posted).
+
+### Status "who viewed / reacted / replied" parity (2026-12-19)
+
+Full pipeline already existed (engine buffers status@broadcast read
+receipts → `message-read` w/ participant → `recordStatusViewers` →
+`whatsapp_status_viewers` + `status.viewer` realtime + reaction push) —
+the gaps closed this pass:
+
+- **Swipe-up on «حالتي» opens the viewers sheet** (was a dead gesture —
+  reply input doesn't mount on own ring). Others' rings keep reply-focus;
+  a still-uploading pending story no-ops.
+- **Eye count ticks live** — `status.viewer` broadcast now carries
+  `viewers_count` (repeat views re-fire the event; exact count beats +1).
+- **`message-reaction` webhook dropped `senderLid`/`fromMe`** — a @lid
+  reactor reached Laravel as raw lid digits → SPLIT one person into two
+  viewer rows (view receipt under PN, reaction under LID) and showed
+  "+lid" names. Engine forwards both fields now; the status branch also
+  maps bare-lid digits through `whatsapp_lid_mappings` as a fallback, and
+  existing lid rows were merged into their PN rows.
+- **Viewers-sheet display**: reaction emoji moved to an avatar-corner
+  badge (WhatsApp's look); unsaved viewers resolve contact → pushname
+  (`whatsapp_pushnames`) → `+phone`. Replies to a status are NOT in the
+  sheet — they arrive as chat messages with `payload.status_quote`
+  (MessageBubble renders the quoted status) — matches WhatsApp.
+
 ### Pairing-code "Couldn't link device" (2026-12-19)
 
 `WaClient.requestPairingCode` was fire-and-forget (`sendNode`), so a code
