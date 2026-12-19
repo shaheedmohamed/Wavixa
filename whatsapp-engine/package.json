@@ -25,8 +25,8 @@
   "license": "Proprietary",
   "dependencies": {
     "@roamhq/wrtc": "^0.10.0",
-    "@zapo-js/voip": "^1.5.0",
-    "@zapo-js/voip-media": "^0.4.0",
+    "@zapo-js/voip": "^1.5.1",
+    "@zapo-js/voip-media": "^0.4.1",
     "axios": "^1.7.9",
     "curve25519-js": "^0.0.4",
     "dotenv": "^16.4.7",

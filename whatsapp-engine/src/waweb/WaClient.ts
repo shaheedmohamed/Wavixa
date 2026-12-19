@@ -1125,6 +1125,7 @@ export class WaClient extends EventEmitter {
             callId: (callChild as { attrs?: Record<string, unknown> } | undefined)?.attrs?.[
               'call-id'
             ],
+            innerAttrs: (callChild as { attrs?: Record<string, unknown> } | undefined)?.attrs,
             sessionId: this.opts.sessionId,
           },
           'call-plane stanza received',

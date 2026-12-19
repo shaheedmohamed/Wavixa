@@ -15,6 +15,7 @@
  * engine encoder already accepts Uint8Array content, so zapo-built stanzas
  * serialize unmodified.
  */
+import crypto from 'crypto';
 import { EventEmitter } from 'events';
 import { voipPlugin } from '@zapo-js/voip';
 import type { BinaryNode } from '../protocol/binary/BinaryNode.js';
@@ -505,10 +506,37 @@ export class WaVoipAdapter extends EventEmitter {
   }
 
   // ------------------------------------------------------------------
+  // outgoing-call device tracking — the cancel-ring terminate fanout.
+  // zapo ends a ringing call with one terminate to the bare peer jid, which
+  // the server never delivers to companion devices ("a bare user never
+  // reaches a companion"): every device that rung keeps ringing until it
+  // times out. Track the devices that preaccept so endCall can reach them.
+  // ------------------------------------------------------------------
+  private outgoingRingDevices = new Map<string, Set<string>>();
+  private outgoingAccepted = new Set<string>();
+
+  // ------------------------------------------------------------------
   // incoming stanza routing (called from WaClient.dispatchStanza)
   // ------------------------------------------------------------------
   public async handleIncomingStanza(node: BinaryNode): Promise<boolean> {
     if (!this.coordinator) return false;
+    try {
+      const inner = Array.isArray(node.content)
+        ? (node.content.find((c) => typeof c === 'object' && c !== null) as
+            | { tag?: string; attrs?: Record<string, unknown> }
+            | undefined)
+        : undefined;
+      const callId = inner?.attrs?.['call-id'] as string | undefined;
+      const from = typeof node.attrs?.from === 'string' ? node.attrs.from : '';
+      if (callId && inner?.tag === 'preaccept' && this.outgoingRingDevices.has(callId)) {
+        this.outgoingRingDevices.get(callId)!.add(from);
+      }
+      if (callId && inner?.tag === 'accept') {
+        this.outgoingAccepted.add(callId);
+      }
+    } catch {
+      /* tracking must never break routing */
+    }
     for (const reg of this.handlers) {
       if (reg.tag !== node.tag) continue;
       try {
@@ -539,7 +567,9 @@ export class WaVoipAdapter extends EventEmitter {
   }
 
   public async startCall(peerJid: string, video = false): Promise<string> {
-    return this.requireCoordinator().startCall({ peerJid, isVideo: video });
+    const callId = await this.requireCoordinator().startCall({ peerJid, isVideo: video });
+    this.outgoingRingDevices.set(callId, new Set());
+    return callId;
   }
 
   public async acceptCall(callId: string): Promise<void> {
@@ -551,7 +581,40 @@ export class WaVoipAdapter extends EventEmitter {
   }
 
   public async endCall(callId: string): Promise<void> {
-    return this.requireCoordinator().endCall(callId);
+    await this.requireCoordinator().endCall(callId);
+    try {
+      const devices = this.outgoingRingDevices.get(callId);
+      const wasAccepted = this.outgoingAccepted.has(callId);
+      if (devices?.size && !wasAccepted) {
+        const creds = this.hooks.getCreds();
+        const creator = creds.me?.lid || creds.me?.id || '';
+        for (const deviceJid of devices) {
+          if (!deviceJid) continue;
+          const stanza = {
+            tag: 'call',
+            attrs: {
+              to: deviceJid,
+              id: crypto.randomBytes(16).toString('hex').toUpperCase(),
+            },
+            content: [
+              {
+                tag: 'terminate',
+                attrs: { 'call-id': callId, 'call-creator': creator },
+              },
+            ],
+          } as unknown as BinaryNode;
+          void this.hooks
+            .sendNode(stanza)
+            .catch((err) => logger.debug({ err, deviceJid, callId }, 'terminate fanout failed'));
+        }
+        logger.info({ callId, devices: devices.size }, 'cancel-ring terminate fanned out to ringing devices');
+      }
+    } catch (err) {
+      logger.debug({ err, callId }, 'terminate fanout skipped');
+    } finally {
+      this.outgoingRingDevices.delete(callId);
+      this.outgoingAccepted.delete(callId);
+    }
   }
 
   public setMute(callId: string, muted: boolean): void {
