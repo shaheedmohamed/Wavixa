@@ -1115,7 +1115,7 @@ export class WaClient extends EventEmitter {
               | { tag?: string }
               | undefined)
           : undefined;
-        logger.info(
+        logger.debug(
           {
             tag: node.tag,
             inner: callChild?.tag,

@@ -650,6 +650,7 @@ export class WaVoipAdapter extends EventEmitter {
     direction: 'in' | 'out' | null;
     video: boolean;
     muted: boolean;
+    incomingSince?: number;
   } {
     const base = {
       callState: 'idle' as VoipCallState,
@@ -665,13 +666,17 @@ export class WaVoipAdapter extends EventEmitter {
       const live = (calls || []).find((c) => c?.stateData?.state && c.stateData.state !== 'ended');
       if (!live) return base;
       const mapped = WaVoipAdapter.mapState(String(live.stateData.state)) || 'idle';
+      const direction = live.direction === 'incoming' ? 'in' : 'out';
+      const createdMs = live.createdAt ? new Date(live.createdAt).getTime() : null;
       return {
         callState: mapped,
         callId: live.callId || null,
         peer: (String(live.callerPn || live.peerJid || '').split('@')[0] || '').split(':')[0] || null,
-        direction: live.direction === 'incoming' ? 'in' : 'out',
+        direction,
         video: live.mediaType === 'video',
         muted: !!live.stateData.audioMuted,
+        // the mobile app guards phantom rings on cold launch with this
+        ...(direction === 'in' && createdMs ? { incomingSince: createdMs } : {}),
       };
     } catch {
       return base;
