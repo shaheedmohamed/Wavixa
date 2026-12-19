@@ -103,6 +103,19 @@ export interface ParsedHistorySync {
   }>;
   /** INITIAL_STATUS_V3 chunks carry raw WebMessageInfo statuses, not conversations. */
   statusMessages?: NormalizedHistoryMessage[];
+  /**
+   * The account's sticker favorites/recents — ride the bootstrap chunk as
+   * StickerMetadata. The processor downloads each tiny webp right away
+   * (sticker keys == image keys) so consumers get ready-to-store local URLs;
+   * the CRM dedupes into the tenant library by content hash.
+   */
+  stickers?: Array<{
+    mediaUrl: string;
+    width?: number;
+    height?: number;
+    mimetype?: string;
+    animated?: boolean;
+  }>;
 }
 
 /** Wrappers whose inner `message` field carries the real content. */
@@ -535,6 +548,18 @@ async function decodeHistorySync(buf: Buffer): Promise<any> {
         case 6:
           out.progress = reader.uint32();
           break;
+        case 11: { // repeated StickerMetadata — sticker favorites/recents
+          const len = reader.uint32();
+          const pos = reader.pos;
+          try {
+            const stickerT = root.lookupType('proto.StickerMetadata');
+            const s = stickerT.decode(reader, len);
+            (out.recentStickers = out.recentStickers || []).push(stickerT.toObject(s, toObj));
+          } catch {
+            reader.pos = pos + len;
+          }
+          break;
+        }
         case 7: { // repeated Pushname
           const len = reader.uint32();
           const pos = reader.pos;
@@ -652,8 +677,42 @@ export async function processHistorySyncNotification(
         .filter((m: NormalizedHistoryMessage | null): m is NormalizedHistoryMessage => m !== null),
     }));
 
+  // Sticker favorites/recents ride the bootstrap chunk as bare CDN metadata —
+  // download each tiny webp now (parallel, capped) so the CRM can dedupe them
+  // into the tenant's picker library by content hash. Sticker crypto reuses
+  // the image HKDF family, same as inbound sticker messages.
+  const stickers: NonNullable<ParsedHistorySync['stickers']> = [];
+  const rawStickers: any[] = (history.recentStickers || []).slice(0, 40);
+  if (rawStickers.length) {
+    const downloads = await Promise.allSettled(
+      rawStickers.map(async (s) => {
+        if (!s?.directPath || !s?.mediaKey) return null;
+        const mediaUrl = await MediaManager.downloadAndSaveMedia({
+          directPath: s.directPath,
+          url: s.url,
+          mediaKey: Buffer.isBuffer(s.mediaKey) ? s.mediaKey : Buffer.from(s.mediaKey),
+          type: 'image',
+          mimetype: s.mimetype || 'image/webp',
+        });
+        if (!mediaUrl) return null;
+        return {
+          mediaUrl,
+          width: s.width != null ? Number(s.width) : undefined,
+          height: s.height != null ? Number(s.height) : undefined,
+          mimetype: s.mimetype || 'image/webp',
+          animated: false,
+        };
+      }),
+    );
+    for (const d of downloads) {
+      if (d.status === 'fulfilled' && d.value) stickers.push(d.value);
+    }
+    logger.info({ found: rawStickers.length, downloaded: stickers.length }, 'History sync stickers captured');
+  }
+
   return {
     syncType,
+    stickers: stickers.length ? stickers : undefined,
     chunkOrder: notif.chunkOrder != null ? Number(notif.chunkOrder) : history.chunkOrder,
     progress: notif.progress != null ? Number(notif.progress) : history.progress,
     // Correlates chunks belonging to one sync run — full-history on-demand

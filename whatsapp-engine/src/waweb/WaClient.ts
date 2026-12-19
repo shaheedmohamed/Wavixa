@@ -124,6 +124,15 @@ export interface WaClientEvents {
   'contacts.sync': (payload: {
     contacts: Array<{ jid: string; name: string; firstName?: string }>;
   }) => void;
+  'stickers.sync': (payload: {
+    stickers: Array<{
+      mediaUrl: string;
+      width?: number;
+      height?: number;
+      mimetype?: string;
+      animated?: boolean;
+    }>;
+  }) => void;
   'message.revoked': (revoke: {
     jid: string;
     messageId: string;
@@ -738,6 +747,56 @@ export class WaClient extends EventEmitter {
                   { requestType: pdoResponse.peerDataOperationRequestType, results },
                   'Peer data operation response received',
                 );
+                // SEND_RECENT_STICKER_BOOTSTRAP answer — each result carries a
+                // full stickerMessage with CDN coords. Download every tiny
+                // webp (sticker keys == image keys) and fan the local URLs out
+                // to the CRM sticker library.
+                if (Number(pdoResponse.peerDataOperationRequestType) === 1) {
+                  void (async () => {
+                    try {
+                      const stickers: Array<{
+                        mediaUrl: string;
+                        width?: number;
+                        height?: number;
+                        mimetype?: string;
+                        animated?: boolean;
+                      }> = [];
+                      const rows = (pdoResponse.peerDataOperationResult || [])
+                        .map((r: any) => r?.stickerMessage)
+                        .filter((s: any) => s?.directPath && s?.mediaKey);
+                      const downloads = await Promise.allSettled(
+                        rows.slice(0, 60).map(async (s: any) => {
+                          const mediaUrl = await MediaManager.downloadAndSaveMedia({
+                            directPath: s.directPath,
+                            url: s.url,
+                            mediaKey: Buffer.isBuffer(s.mediaKey)
+                              ? s.mediaKey
+                              : Buffer.from(s.mediaKey),
+                            type: 'image',
+                            mimetype: s.mimetype || 'image/webp',
+                          });
+                          if (!mediaUrl) return null;
+                          return {
+                            mediaUrl,
+                            width: s.width != null ? Number(s.width) : undefined,
+                            height: s.height != null ? Number(s.height) : undefined,
+                            mimetype: s.mimetype || 'image/webp',
+                            animated: s.isAnimated === true,
+                          };
+                        }),
+                      );
+                      for (const d of downloads) {
+                        if (d.status === 'fulfilled' && d.value) stickers.push(d.value);
+                      }
+                      if (stickers.length) {
+                        logger.info({ count: stickers.length }, 'sticker bootstrap downloaded');
+                        this.emit('stickers.sync', { stickers });
+                      }
+                    } catch (err) {
+                      logger.warn({ err }, 'sticker bootstrap handling failed');
+                    }
+                  })();
+                }
               } else {
                 logger.debug(
                   { protocolType: protocol.type, keys: Object.keys(protocol).filter((k) => protocol[k]) },
@@ -1901,7 +1960,10 @@ export class WaClient extends EventEmitter {
       return Buffer.concat([salt, randomIv, ciphered]);
     };
 
-    await this.sendNode({
+    try {
+      // MUST await the iq result — a fire-and-forget send shows the user a
+      // code WhatsApp never registered (guaranteed "Couldn't link device").
+      await this.query({
       tag: 'iq',
       attrs: {
         to: S_WHATSAPP_NET,
@@ -1913,7 +1975,7 @@ export class WaClient extends EventEmitter {
         {
           tag: 'link_code_companion_reg',
           attrs: {
-            jid: this.creds.me.id,
+            jid: this.creds.me!.id,
             stage: 'companion_hello',
             should_show_push_notification: 'true',
           },
@@ -1946,7 +2008,17 @@ export class WaClient extends EventEmitter {
           ],
         },
       ],
-    });
+    }, 30_000);
+    } catch (err) {
+      // Roll back the claimed identity — leaving creds.me poisoned makes the
+      // next connect() take the "already paired" path and the session wedges
+      // forever (the resurrected-creds trap). A retry must be able to re-run
+      // link_code_companion_reg.
+      delete this.creds.pairingCode;
+      delete this.creds.me;
+      this.saveCreds();
+      throw err;
+    }
 
     const display = pairingCode.match(/.{1,4}/g)?.join('-') || pairingCode;
     this.emit('pairing-code', display);
@@ -3495,7 +3567,13 @@ export class WaClient extends EventEmitter {
     message: Record<string, unknown>,
     stanzaType?: 'text' | 'media',
     contextInfo?: Record<string, unknown>,
-    sendOpts?: { aiLabel?: boolean; aiVariant?: string },
+    sendOpts?: {
+      aiLabel?: boolean;
+      aiVariant?: string;
+      // Extra stanza-level nodes (e.g. <meta is_status_mention/>) appended
+      // after <participants> — same slot the <bot>/<biz> markers use.
+      additionalNodes?: BinaryNode[];
+    },
   ): Promise<{ id: string }> {
     if (!this.creds.me) {
       throw new Error('Not authenticated — pair the device first');
@@ -3796,6 +3874,12 @@ export class WaClient extends EventEmitter {
       });
     }
 
+    if (sendOpts?.additionalNodes?.length) {
+      for (const node of sendOpts.additionalNodes) {
+        (stanza.content as BinaryNode[]).push(node);
+      }
+    }
+
     if (isSelfChat) {
       logger.info(
         {
@@ -4025,6 +4109,9 @@ export class WaClient extends EventEmitter {
     opts: {
       statusJidList: string[];
       stanzaType?: 'text' | 'media';
+      // Up to 5 account jids mentioned in this status (WhatsApp's picker
+      // cap — WASmaxStatusPublishPostBroadcastStatusRPC REPEATED_CHILD 1..5).
+      mentions?: string[];
     },
   ): Promise<{ id: string }> {
     if (!this.creds.me) {
@@ -4055,6 +4142,22 @@ export class WaClient extends EventEmitter {
       const alt = jid.endsWith('@s.whatsapp.net') ? this.lidToPnCache.get(jid) : null;
       audience.add(alt || jid);
     }
+
+    // Mentions — same canonical normalization as the audience, then unioned
+    // IN: a mentioned contact must actually receive the story (the picker
+    // is audience-filtered upstream, this just backstops it).
+    const mentionSet = new Set<string>();
+    for (const raw of (opts.mentions ?? []).slice(0, 5)) {
+      const user = String(raw).split('@')[0]?.split(':')[0] ?? '';
+      if (!/^\d+$/.test(user)) continue;
+      const jid = raw.includes('@') ? String(raw) : jidEncode(user, 's.whatsapp.net');
+      if (jid.endsWith('@g.us') || jid.endsWith('@newsletter')) continue;
+      const alt = jid.endsWith('@s.whatsapp.net') ? this.lidToPnCache.get(jid) : null;
+      const canonical = alt || jid;
+      mentionSet.add(canonical);
+      audience.add(canonical);
+    }
+    const mentions = [...mentionSet];
     const unresolved = [...audience].filter(
       (j) => j.endsWith('@s.whatsapp.net') && !this.lidToPnCache.has(j),
     );
@@ -4146,6 +4249,21 @@ export class WaClient extends EventEmitter {
     if (participantNodes.length) {
       content.push({ tag: 'participants', attrs: {}, content: participantNodes });
     }
+    if (mentions.length) {
+      // WASmaxStatusPublishPostBroadcastStatusRPC —
+      // <meta><mentioned_users><to jid/>…</mentioned_users></meta>
+      content.push({
+        tag: 'meta',
+        attrs: {},
+        content: [
+          {
+            tag: 'mentioned_users',
+            attrs: {},
+            content: mentions.map((j) => ({ tag: 'to', attrs: { jid: j } })),
+          },
+        ],
+      });
+    }
     content.push({ tag: 'enc', attrs: { v: '2', type: 'skmsg' }, content: ciphertext });
     if (includeDeviceIdentity && this.creds.account) {
       const account = { ...(this.creds.account as Record<string, unknown>) };
@@ -4188,6 +4306,32 @@ export class WaClient extends EventEmitter {
       state.distributedTo = distributedTo;
       this.senderKeyStore.store(SenderKeyStore.name(gid, senderIdentity), state);
     }
+
+    // Each mention target gets a personal notice — statusMentionMessage
+    // wrapping protocolMessage{key→status, STATUS_MENTION_MESSAGE} under
+    // <meta is_status_mention="true"/>. Failures don't undo the status.
+    for (const target of mentions) {
+      try {
+        await this.sendWAMessage(
+          target,
+          {
+            statusMentionMessage: {
+              message: {
+                protocolMessage: {
+                  key: { remoteJid: 'status@broadcast', fromMe: true, id: msgId },
+                  type: 'STATUS_MENTION_MESSAGE',
+                },
+              },
+            },
+          },
+          'text',
+          undefined,
+          { additionalNodes: [{ tag: 'meta', attrs: { is_status_mention: 'true' } }] },
+        );
+      } catch (e) {
+        logger.warn({ msgId, target, err: e }, 'status mention notice failed');
+      }
+    }
     return { id: msgId };
   }
 
@@ -4199,7 +4343,7 @@ export class WaClient extends EventEmitter {
    */
   public async sendStatusMediaMessage(
     opts: {
-      type: 'image' | 'video' | 'document' | 'audio' | 'voice';
+      type: 'image' | 'video' | 'document' | 'audio' | 'voice' | 'sticker';
       buffer: Buffer;
       mimetype?: string;
       caption?: string;
@@ -4209,10 +4353,13 @@ export class WaClient extends EventEmitter {
       backgroundColor?: string;
       font?: number;
       statusJidList: string[];
+      mentions?: string[];
     },
   ): Promise<{ id: string }> {
-    const waType: MediaType = opts.type === 'voice' ? 'voice' : (opts.type as MediaType);
-    const mediaPath = waType === 'voice' || waType === 'audio' ? 'audio' : waType;
+    const waType: MediaType =
+      opts.type === 'voice' ? 'voice' : opts.type === 'sticker' ? 'image' : (opts.type as MediaType);
+    const mediaPath =
+      waType === 'voice' || waType === 'audio' ? 'audio' : opts.type === 'sticker' ? 'image' : waType;
 
     const enc = MediaManager.encryptMedia(opts.buffer, waType);
     let conn = await this.getMediaConn();
@@ -4284,6 +4431,7 @@ export class WaClient extends EventEmitter {
     return this.sendStatusMessage(message, {
       statusJidList: opts.statusJidList,
       stanzaType: 'media',
+      mentions: opts.mentions,
     });
   }
 
@@ -4515,6 +4663,19 @@ export class WaClient extends EventEmitter {
           onDemandReady: true,
         },
       },
+    });
+  }
+
+  /**
+   * Ask the primary phone for the account's sticker collection —
+   * SEND_RECENT_STICKER_BOOTSTRAP. The phone answers asynchronously with a
+   * peerDataOperationRequestResponseMessage whose results carry full
+   * stickerMessage payloads; the protocol handler downloads each webp and
+   * emits 'stickers.sync' with local mediaUrls.
+   */
+  public async requestStickerBootstrap(): Promise<{ id: string }> {
+    return this.sendPeerDataOperation({
+      peerDataOperationRequestType: 1, // SEND_RECENT_STICKER_BOOTSTRAP
     });
   }
 
@@ -4775,7 +4936,7 @@ export class WaClient extends EventEmitter {
   public async sendMediaMessage(
     jid: string,
     opts: {
-      type: 'image' | 'video' | 'document' | 'audio' | 'voice';
+      type: 'image' | 'video' | 'document' | 'audio' | 'voice' | 'sticker';
       buffer: Buffer;
       mimetype?: string;
       caption?: string;
@@ -4785,8 +4946,10 @@ export class WaClient extends EventEmitter {
       contextInfo?: Record<string, unknown>;
     },
   ): Promise<{ id: string }> {
-    const waType: MediaType = opts.type === 'voice' ? 'voice' : (opts.type as MediaType);
-    const mediaPath = waType === 'voice' || waType === 'audio' ? 'audio' : waType;
+    const waType: MediaType =
+      opts.type === 'voice' ? 'voice' : opts.type === 'sticker' ? 'image' : (opts.type as MediaType);
+    const mediaPath =
+      waType === 'voice' || waType === 'audio' ? 'audio' : opts.type === 'sticker' ? 'image' : waType;
 
     const enc = MediaManager.encryptMedia(opts.buffer, waType);
     let conn = await this.getMediaConn();
@@ -4827,6 +4990,23 @@ export class WaClient extends EventEmitter {
           },
         };
         break;
+      case 'sticker': {
+        const webp = MediaManager.parseWebpInfo(opts.buffer);
+        message = {
+          stickerMessage: {
+            ...base,
+            mimetype: 'image/webp',
+            width: webp?.width || undefined,
+            height: webp?.height || undefined,
+            isAnimated: webp?.animated || undefined,
+            // Real clients always emit contextInfo on media messages — its
+            // absence makes phones render the shell but never fetch media
+            // (same hard-earned lesson as the audio branch below).
+            contextInfo: opts.contextInfo ? undefined : {},
+          },
+        };
+        break;
+      }
       default: {
         // Modern WhatsApp clients render a ptt bubble without waveform or
         // duration as unplayable — derive both from the raw audio bytes.

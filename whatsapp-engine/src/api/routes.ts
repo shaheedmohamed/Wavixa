@@ -427,6 +427,14 @@ export function createRoutes(deps: RouteDependencies): express.Router {
           data: { contacts: payload.contacts },
         });
       });
+      session.onStickersSync((payload) => {
+        eventBus.emit('stickers.sync', {
+          event: 'stickers.sync',
+          session_id: sessionId,
+          timestamp: Math.floor(Date.now() / 1000),
+          data: { stickers: payload.stickers },
+        });
+      });
       session.onConnected((info) => {
         // Enforce a single live client per phone number — two sockets on one
         // account trigger a stream conflict that logs both devices out.
@@ -1759,6 +1767,30 @@ export function createRoutes(deps: RouteDependencies): express.Router {
     }
   });
 
+  // Pull the account's sticker collection from the primary phone —
+  // answer arrives asynchronously at Laravel via whatsapp/stickers-sync.
+  router.post(['/internal/stickers/sync', '/api/whatsapp/stickers-sync'], async (req: Request, res: Response) => {
+    const sessionId = String(req.body.sessionId || req.body.userId || '');
+    const session = activeSessions.get(sessionId);
+    const sessionState = session?.getState();
+    if (!session || (sessionState !== 'READY' && sessionState !== 'CONNECTED')) {
+      res.status(409).json({
+        success: false,
+        message: `Session is not connected (state: ${sessionState || 'missing'})`,
+      });
+      return;
+    }
+    try {
+      const result = await session.requestStickerBootstrap();
+      res.json({ success: true, requestId: result.id });
+    } catch (err) {
+      res.status(500).json({
+        success: false,
+        message: err instanceof Error ? err.message : 'Sticker sync request failed',
+      });
+    }
+  });
+
   // Ask the phone to resend specific messages by key — recovers stanzas
   // that arrived but could not be decrypted (e.g. statuses posted before
   // sender-key support existed).
@@ -1980,6 +2012,9 @@ export function createRoutes(deps: RouteDependencies): express.Router {
     const statusJidList = Array.isArray(req.body.statusJidList)
       ? req.body.statusJidList.map(String).filter(Boolean).slice(0, 2000)
       : [];
+    const mentions = Array.isArray(req.body.mentions)
+      ? req.body.mentions.map(String).filter(Boolean).slice(0, 5)
+      : [];
     const session = activeSessions.get(sessionId);
     const sessionState = session?.getState();
     if (!session || !session.getClient() || (sessionState !== 'READY' && sessionState !== 'CONNECTED')) {
@@ -1999,6 +2034,9 @@ export function createRoutes(deps: RouteDependencies): express.Router {
           res.status(400).json({ success: false, message: 'text status requires a body' });
           return;
         }
+        const lp = req.body.linkPreview && typeof req.body.linkPreview === 'object'
+          ? req.body.linkPreview
+          : null;
         const message = {
           extendedTextMessage: {
             text,
@@ -2014,9 +2052,26 @@ export function createRoutes(deps: RouteDependencies): express.Router {
                 }
               : {}),
             ...(req.body.font !== undefined ? { font: Number(req.body.font) } : {}),
+            // WhatsApp's link card under a text status — same fields the
+            // client fills after scraping the page's OG tags.
+            ...(lp
+              ? {
+                  matchedText: String(lp.matchedText || ''),
+                  canonicalUrl: String(lp.canonicalUrl || lp.matchedText || ''),
+                  ...(lp.title ? { title: String(lp.title) } : {}),
+                  ...(lp.description ? { description: String(lp.description) } : {}),
+                  ...(typeof lp.thumbnailB64 === 'string' && lp.thumbnailB64
+                    ? { jpegThumbnail: Buffer.from(lp.thumbnailB64, 'base64') }
+                    : {}),
+                }
+              : {}),
           },
         };
-        result = await session.sendStatusMessage(message, { statusJidList, stanzaType: 'text' });
+        result = await session.sendStatusMessage(message, {
+          statusJidList,
+          stanzaType: 'text',
+          mentions,
+        });
       } else {
         const localFilePath =
           typeof req.body.localFilePath === 'string' ? req.body.localFilePath : null;
@@ -2049,6 +2104,7 @@ export function createRoutes(deps: RouteDependencies): express.Router {
           backgroundColor: req.body.backgroundColor,
           font: typeof req.body.font === 'number' ? req.body.font : undefined,
           statusJidList,
+          mentions,
         });
       }
       res.json({ success: true, messageId: result.id });

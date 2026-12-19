@@ -106,6 +106,7 @@ export class Session {
   private historySyncCallbacks: HistorySyncCallback[] = [];
   private revokedCallbacks: RevokedCallback[] = [];
   private contactsSyncCallbacks: ContactsSyncCallback[] = [];
+  private stickersSyncCallbacks: Array<(payload: { stickers: unknown[] }) => void> = [];
   private chatReadCallbacks: ChatReadCallback[] = [];
   private chatReadReconcileCallbacks: ChatReadReconcileCallback[] = [];
   private chatArchivedCallbacks: ChatArchivedCallback[] = [];
@@ -185,6 +186,12 @@ export class Session {
   /** Fired when the owner's address book is decoded from app-state sync. */
   public onContactsSync(callback: ContactsSyncCallback): void {
     this.contactsSyncCallbacks.push(callback);
+  }
+
+  /** Fired when the phone answers a sticker-bootstrap pull with the
+   *  account's sticker collection (local mediaUrls, already downloaded). */
+  public onStickersSync(callback: (payload: { stickers: unknown[] }) => void): void {
+    this.stickersSyncCallbacks.push(callback);
   }
 
   /** Fires when a chat is marked read/unread on another device (app-state patch). */
@@ -377,6 +384,16 @@ export class Session {
       for (const cb of this.contactsSyncCallbacks) {
         try {
           cb(payload);
+        } catch {
+          // isolate callback errors
+        }
+      }
+    });
+
+    client.on('stickers.sync', (payload) => {
+      for (const cb of this.stickersSyncCallbacks) {
+        try {
+          cb(payload as { stickers: unknown[] });
         } catch {
           // isolate callback errors
         }
@@ -687,7 +704,7 @@ export class Session {
    */
   public async sendStatusMessage(
     message: Record<string, unknown>,
-    opts: { statusJidList: string[]; stanzaType?: 'text' | 'media' },
+    opts: { statusJidList: string[]; stanzaType?: 'text' | 'media'; mentions?: string[] },
   ): Promise<{ id: string }> {
     const state = this.stateMachine.getState();
     if (state !== 'READY' && state !== 'CONNECTED') {
@@ -711,6 +728,7 @@ export class Session {
     backgroundColor?: string;
     font?: number;
     statusJidList: string[];
+    mentions?: string[];
   }): Promise<{ id: string }> {
     const state = this.stateMachine.getState();
     if (state !== 'READY' && state !== 'CONNECTED') {
@@ -777,6 +795,14 @@ export class Session {
    * Ask the primary phone for an on-demand full history sync. The response
    * arrives asynchronously as 'history.sync' events.
    */
+  /** Pass-through: ask the phone for the account's sticker collection. */
+  public async requestStickerBootstrap(): Promise<{ id: string }> {
+    if (!this.waClient) {
+      throw new Error('WhatsApp client not initialized');
+    }
+    return this.waClient.requestStickerBootstrap();
+  }
+
   public async requestFullHistorySync(): Promise<{ id: string }> {
     const state = this.stateMachine.getState();
     if (state !== 'READY' && state !== 'CONNECTED') {

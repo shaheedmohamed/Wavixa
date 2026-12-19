@@ -230,6 +230,49 @@ export class MediaManager {
    * CRM can play what it sent. The engine already serves /storage/crm_media
    * via the main backend's public dir. Returns the public path or null.
    */
+  /**
+   * Parse a webp sticker's dimensions + animation flag straight from the RIFF
+   * chunks — WhatsApp clients size sticker bubbles from these fields, so
+   * outgoing stickerMessage payloads should carry the real numbers instead of
+   * a hardcoded 512x512. Supports VP8X (extended/animated), VP8 (lossy) and
+   * VP8L (lossless) bitstreams; returns null for non-webp bytes.
+   */
+  public static parseWebpInfo(buf: Buffer): { width: number; height: number; animated: boolean } | null {
+    try {
+      if (buf.length < 30) return null;
+      if (buf.toString('ascii', 0, 4) !== 'RIFF' || buf.toString('ascii', 8, 12) !== 'WEBP') return null;
+      const fourcc = buf.toString('ascii', 12, 16);
+      if (fourcc === 'VP8X') {
+        // VP8X chunk: flags byte at offset 20 — bit 1 (0x02) = animation.
+        // Canvas size minus one, 24-bit LE at offsets 24-26 / 27-29.
+        const flags = buf[20]!;
+        const width = (buf[24]! | (buf[25]! << 8) | (buf[26]! << 16)) + 1;
+        const height = (buf[27]! | (buf[28]! << 8) | (buf[29]! << 16)) + 1;
+        return { width, height, animated: (flags & 0x02) !== 0 };
+      }
+      if (fourcc === 'VP8L') {
+        // Lossless: signature byte 0x2f at 20, then 14-bit width/height minus
+        // one packed little-endian into the next 4 bytes.
+        if (buf[20] !== 0x2f) return null;
+        const bits = buf.readUInt32LE(21);
+        const width = (bits & 0x3fff) + 1;
+        const height = ((bits >> 14) & 0x3fff) + 1;
+        return { width, height, animated: false };
+      }
+      if (fourcc === 'VP8 ') {
+        // Lossy: frame tag 3 bytes, then start code 9d 01 2a, then 16-bit LE
+        // width/height with the low 14 bits significant.
+        if (buf[23] !== 0x9d || buf[24] !== 0x01 || buf[25] !== 0x2a) return null;
+        const width = buf.readUInt16LE(26) & 0x3fff;
+        const height = buf.readUInt16LE(28) & 0x3fff;
+        return { width, height, animated: false };
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  }
+
   public static saveLocalCopy(rawBytes: Buffer, type: string, mimetype?: string): string | null {
     try {
       let ext = 'bin';

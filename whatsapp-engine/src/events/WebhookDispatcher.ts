@@ -246,6 +246,9 @@ export class WebhookDispatcher {
           // Group "past participants" ship once with the first chunk — the
           // list is per-sync, not per-conversation.
           pastParticipants: i === 0 ? (p.data.pastParticipants || []) : [],
+          // Sticker favorites ride only the bootstrap chunk — same first-chunk
+          // gating as pastParticipants, and they are already local mediaUrls.
+          stickers: i === 0 ? (p.data.stickers || []) : [],
           statusMessages: p.data.statusMessages || [],
           conversations: conversations.slice(i, i + CHUNK),
           chunkIndex: Math.floor(i / CHUNK),
@@ -253,6 +256,18 @@ export class WebhookDispatcher {
           timestamp: p.timestamp,
         });
       }
+      await this.dispatchUnifiedWebhook(p);
+    });
+
+    // On-demand sticker bootstrap pull — the primary phone answered
+    // SEND_RECENT_STICKER_BOOTSTRAP with the account's actual sticker
+    // collection; engine already downloaded each webp to local media.
+    bus.on('stickers.sync', async (p) => {
+      await this.notifyLaravel('whatsapp/stickers-sync', {
+        userId: p.session_id,
+        stickers: Array.isArray(p.data.stickers) ? p.data.stickers : [],
+        timestamp: p.timestamp,
+      });
       await this.dispatchUnifiedWebhook(p);
     });
 

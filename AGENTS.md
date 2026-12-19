@@ -1028,6 +1028,81 @@ History-sync mediaKey gotcha: `HistorySyncProcessor` decodes with
 `WebhookDispatcher` normalizes it to base64 in the `history.sync` handler
 before posting (same as `encodeMediaMeta` does for live messages).
 
+**Mobile parity rebuild (2026-12-18).** Full WhatsApp-status surface in the
+Expo app (`mobile/src/screens/StatusesScreen.tsx`, components
+`StatusViewer`/`StatusComposer`/`StatusRing`/`StatusMentionPicker` +
+`services/statusCache`/`statusOutbox`):
+
+- Viewer runs on shared values (`progressSV`/`swipeX`) — zero re-renders
+  during playback. RNGH taps: left 30% prev / right 70% next, double-tap ❤️
+  (`sendReaction`), long-press pause; horizontal pan = ring-to-ring (left→
+  next poster, right→back-stack, flick on velocity); swipe-up focuses the
+  reply input; swipe-down dismisses. Opens at the first UNSEEN item
+  (compute the index on the PLAYBACK-ordered items — the API returns
+  newest-first and the viewer reverses it; indexing the raw list opens the
+  oldest story instead).
+- `sendStatusMessage` supports `mentions` (≤5): unioned into the
+  statusJidList audience, `<meta><mentioned_users>` nodes on the stanza,
+  then each mention gets a `statusMentionMessage{protocolMessage{key,
+  type:25}}` DM + `<meta is_status_mention>`. Backend resolves digits→
+  contact_jid, stores on `whatsapp_statuses.mentions` (JSON), and computes
+  `mentioned_me` per item against `whatsapp_sessions.phone_number` →
+  «أُشرت فيها» chip.
+- Post pipeline: `postStatus` takes `edit_spec` (CrmMediaEditService — same
+  as chat media edits), `privacy`, `mentions[]`, `music` (audio file →
+  ffmpeg mux: image+track→still-frame mp4 ≤30s, video+track→looped aac
+  replacement, `-shortest`), and `linkPreview` (server OG scrape →
+  `extendedTextMessage` preview fields) for text statuses. editSpec `hd`
+  flag: `false` downscales to WA-standard (img ≤1600px q82 / video ≤1280w
+  crf28); default keeps original bytes.
+- `statusOutbox` (kv-store, NOT the conv sqlite outbox) is a FULL upload
+  queue, not just a retry list: every post goes through `submit()` →
+  `queued→uploading→failed` (success removes the job). Serial `pump()`,
+  per-job `pct` from `onUploadProgress`, persisted across kills
+  (kvSet + AsyncStorage fallback); auto-flush triggers = realtime
+  `connected` + `appEvents.onForeground` + 60s tick, and `init()` runs
+  from index.tsx's `token && uid` effect — a story queued when the app
+  died restarts on ANY screen, not only the status tab. The «حالتي»
+  ring renders queued/uploading jobs as extra segments (pct fill while
+  uploading, red on failure) with a per-job strip under it; composer +
+  batch `postOneStatus` close instantly and enqueue. Undo-delete still
+  holds the REVOKE 5s. `statusRings` store (derived on statusCache.save)
+  drives chat-list avatar arcs + the tab badge.
+- Items 9/10 + the cosmetic row all verified `tsc`/`eslint`/`php -l` clean;
+  GIF sticker skipped — no Tenor/GIPHY key configured.
+- Viewer link taps (2026-12-19): status body/caption render via
+  `MessageText` ABOVE the nav tap-zones (zones must stay beneath —
+  `pointerEvents="box-none"` on the text layer passes empty-pixel taps
+  through; a URL piece claims its own tap → `Linking.openURL`).
+
+### Status posts dying mid-upload — nginx body timeout + keep-alive (2026-12-19)
+
+Symptom: «الحالات بتفشل تتنشر» — nginx showed `408`/`400` with **0-byte
+responses** and the request never reached Laravel. Cause chain: the stock
+`client_body_timeout` (60s) killed a slow media upload → axios retried on
+the same keep-alive socket nginx had half-consumed → instant `400`s on
+every retry. Fixes (all live): `client_body_timeout 300` +
+`client_max_body_size 100M` on `location ^~ /api/crm/`, fpm
+`max_input_time 300`/`post_max_size 120M`/`upload_max_filesize 100M`,
+postStatus `file|max` 51200→102400KB, and `Connection: close` on the
+mobile status multipart post (needs the next APK — ships in v1.0.49+).
+Verified E2E: text+image statuses → engine `outgoing status stanza`
+(audience fanout confirmed) → deleted.
+
+### Pairing-code "Couldn't link device" (2026-12-19)
+
+`WaClient.requestPairingCode` was fire-and-forget (`sendNode`), so a code
+was DISPLAYED even when WhatsApp rejected the `link_code_companion_reg`
+iq. Now `query` (awaits the iq result, 30s) + rollback: on rejection we
+delete `creds.me`/`creds.pairingCode` and re-save — otherwise the claimed
+`me` poisons the creds file and the next connect() takes the dead
+"already paired" path (resurrected-creds trap). The pairing code binds to
+the TYPED number's account, so the number must be the full international
+digits: backend + `DeviceLinkScreen` both run
+`CrmContactBook::normalizePhone` AND repair the bare-10-digit Egyptian
+shape (`1XXXXXXXXXX` → `201XXXXXXXXXX`) — session 33 shipped
+`1024520482@s.whatsapp.net` (missing `20`), which WA can never confirm.
+
 ## CRM Split (2026-10-10) — /var/www/WavixaCRM
 
 The WhatsApp CRM is now a **separate app** living in `/var/www/WavixaCRM`

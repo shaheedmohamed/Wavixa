@@ -23,6 +23,7 @@ export type EngineEvent =
   | 'sync.completed'
   | 'history.sync'
   | 'contacts.sync'
+  | 'stickers.sync'
   | 'device.logged_out';
 
 export interface WebhookEventPayload {
