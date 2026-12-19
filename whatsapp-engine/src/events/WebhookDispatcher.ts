@@ -377,6 +377,19 @@ export class WebhookDispatcher {
         timestamp: p.timestamp,
       });
     });
+
+    // Voice-call lifecycle. Calls are a CRM feature, and the legacy bridge's
+    // endpoint (/api/crm/call/event) lives ONLY on the CRM backend — so this
+    // fans out to the extra targets (the separated CRM deployment) and never
+    // to the main Laravel, which would just 404. The payload already carries
+    // the exact bridge shape (event/callState/peer/direction/answered/…), so
+    // the CRM controller needs no changes at all.
+    bus.on('call.event', async (p) => {
+      const targets = this.config.extraLaravelBaseUrls || [];
+      await Promise.all(
+        targets.map((base) => this.notifyOne(base, 'crm/call/event', { ...p.data })),
+      );
+    });
   }
 
   // Multi-app fan-out: when target B returns 404 "Session not found" for a

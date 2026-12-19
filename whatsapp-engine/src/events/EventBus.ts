@@ -19,6 +19,7 @@ export type EngineEvent =
   | 'chat.pinned'
   | 'chatstate'
   | 'presence'
+  | 'call.event'
   | 'sync.started'
   | 'sync.completed'
   | 'history.sync'

@@ -24,16 +24,21 @@
   "author": "Wavixa Platform",
   "license": "Proprietary",
   "dependencies": {
+    "@roamhq/wrtc": "^0.10.0",
+    "@zapo-js/voip": "^1.5.0",
+    "@zapo-js/voip-media": "^0.4.0",
     "axios": "^1.7.9",
     "curve25519-js": "^0.0.4",
     "dotenv": "^16.4.7",
     "express": "^4.21.2",
     "ioredis": "^5.4.2",
+    "libmlow-wasm-fork": "^0.2.0",
     "mysql2": "^3.12.0",
     "pino": "^9.6.0",
     "protobufjs": "^7.4.0",
     "qrcode": "^1.5.4",
-    "ws": "^8.18.0"
+    "ws": "^8.18.0",
+    "zapo-js": "^1.13.0"
   },
   "devDependencies": {
     "@types/express": "^4.17.21",

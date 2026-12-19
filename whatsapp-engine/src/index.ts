@@ -2,6 +2,9 @@ import dotenv from 'dotenv';
 dotenv.config();
 
 import express from 'express';
+import crypto from 'crypto';
+import fs from 'fs';
+import { WebSocketServer } from 'ws';
 import { MemorySessionStore, ISessionStore } from './session/SessionStore.js';
 import { RedisSessionStore } from './session/RedisSessionStore.js';
 import { KeyStore } from './identity/KeyStore.js';
@@ -88,6 +91,74 @@ async function bootstrap() {
 
   const server = app.listen(PORT, HOST, () => {
     logger.info(`Wavixa WhatsApp Engine listening on http://${HOST}:${PORT}`);
+  });
+
+  // ------------------------------------------------------------------
+  // Call-audio WebSocket bridge: /call-ws/<sessionId>?ticket=uid.exp.hmac
+  // Clients (mobile app / CRM web) speak the exact legacy-bridge wire
+  // protocol, so no client-side audio changes are needed. The HMAC ticket
+  // is minted by the CRM backend with the shared CALL_WS_SECRET.
+  // ------------------------------------------------------------------
+  const callWss = new WebSocketServer({ noServer: true });
+
+  const wsSecret = (): string | null => {
+    if (process.env.CALL_WS_SECRET) return process.env.CALL_WS_SECRET;
+    try {
+      const f = '/var/www/Wavixa/whatsapp-callbridge/.wssecret';
+      if (fs.existsSync(f)) return fs.readFileSync(f, 'utf8').trim();
+    } catch {
+      /* fall through */
+    }
+    return null;
+  };
+
+  const validCallTicket = (ticket: string): boolean => {
+    const secret = wsSecret();
+    if (!secret) return false;
+    const parts = ticket.split('.');
+    if (parts.length < 3) return false;
+    const [uid, exp, sig] = [parts[0]!, parts[1]!, parts.slice(2).join('.')];
+    const expected = crypto.createHmac('sha256', secret).update(`${uid}.${exp}`).digest('hex');
+    if (sig.length !== expected.length) return false;
+    if (!crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected))) return false;
+    return Number(exp) > Date.now();
+  };
+
+  server.on('upgrade', (req, socket, head) => {
+    try {
+      const url = new URL(req.url || '', 'http://127.0.0.1');
+      const match = url.pathname.match(/^\/call-ws\/([^/]+)$/);
+      if (!match) {
+        socket.destroy();
+        return;
+      }
+      const sessionId = decodeURIComponent(match[1]!);
+      const ticket = url.searchParams.get('ticket') || '';
+      if (!validCallTicket(ticket)) {
+        logger.warn({ sessionId }, 'call-ws rejected: invalid ticket');
+        socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
+        socket.destroy();
+        return;
+      }
+      const session = activeSessions.get(sessionId);
+      if (!session) {
+        logger.warn({ sessionId }, 'call-ws rejected: unknown session');
+        socket.write('HTTP/1.1 404 Not Found\r\n\r\n');
+        socket.destroy();
+        return;
+      }
+      callWss.handleUpgrade(req, socket, head, (ws) => {
+        session.attachCallAudioSocket(ws);
+        logger.info({ sessionId }, 'call-ws client attached');
+      });
+    } catch (err) {
+      logger.warn({ err }, 'call-ws upgrade failed');
+      try {
+        socket.destroy();
+      } catch {
+        /* already gone */
+      }
+    }
   });
 
   // Graceful shutdown handling

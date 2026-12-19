@@ -62,6 +62,7 @@ import {
   type NormalizedMessage,
   type ParsedHistorySync,
 } from '../message/HistorySyncProcessor.js';
+import { WaVoipAdapter } from '../voip/WaVoipAdapter.js';
 import { logger } from '../config/Logger.js';
 
 const DEBUG_STANZAS = process.env.ENGINE_DEBUG_STANZAS === '1';
@@ -253,6 +254,8 @@ export class WaClient extends EventEmitter {
   public state: WaConnectionState = 'close';
   public readonly signalStore: SignalStore;
   public readonly senderKeyStore: SenderKeyStore;
+  /** Voice/video calling over the same pairing — see src/voip/WaVoipAdapter. */
+  public readonly voip: WaVoipAdapter;
   private readonly senderKeyCipher: SenderKeyCipher;
   private readonly decryptQueues = new Map<string, Promise<unknown>>();
 
@@ -304,6 +307,34 @@ export class WaClient extends EventEmitter {
     );
     this.senderKeyCipher = new SenderKeyCipher(this.senderKeyStore);
     this.loadSentCache();
+    // Voice calls ride the SAME multi-device session as messages — one QR
+    // pairing activates both. The adapter wraps the @zapo-js/voip signaling +
+    // media stack, bridging it onto this client's signal/transport primitives.
+    this.voip = new WaVoipAdapter({
+      sendNode: (node) => this.sendNode(node),
+      query: (node, timeoutMs) => this.query(node, timeoutMs),
+      getCreds: () => ({
+        me: this.creds.me,
+        account: this.creds.account,
+        mobile: this.creds.mobile,
+      }),
+      signalStore: this.signalStore,
+      assertSessions: (jids) => this.assertSessions(jids),
+      getDeviceList: (jids) => this.getDeviceList(jids),
+      resolveCounterparts: (jids) => this.resolveLidUsers(jids),
+      lidUserToPn: (user) => this.lidUserToPnUser(user),
+      cryptoLock: (key, fn) => this.withDecryptLock(key, fn),
+      lookupTcToken: (bareJid) => {
+        const direct = this.tcTokenCache.get(bareJid);
+        if (direct) return direct;
+        const bareUser = bareJid.split('@')[0];
+        for (const [jid, token] of this.tcTokenCache) {
+          if (!token) continue;
+          if ((jid.split('@')[0] || '').split(':')[0] === bareUser) return token;
+        }
+        return undefined;
+      },
+    });
   }
 
   public get isOpen(): boolean {
@@ -966,6 +997,12 @@ export class WaClient extends EventEmitter {
       }
 
       case 'receipt': {
+        // Call-signaling receipts (offer/accept/terminate/transport/…) belong
+        // to the voip stack, which sends its own ack shape — never the generic
+        // receipt ack below.
+        if (await this.voip.handleIncomingStanza(node)) {
+          break;
+        }
         void this.ackStanza(node);
         // A peer device that could not decrypt our message asks for a resend
         // with fresh key material attached. Without this the recipient sees
@@ -1069,7 +1106,35 @@ export class WaClient extends EventEmitter {
         break;
       }
       case 'call':
-      case 'ack':
+      case 'ack': {
+        // <call> stanzas (offer/accept/transport/terminate/…) and call-class
+        // acks are the voip signaling channel — the adapter acks and routes
+        // them internally. A stanza it declines falls through to upper layers.
+        const callChild = Array.isArray(node.content)
+          ? (node.content.find((c) => typeof c === 'object' && c !== null) as
+              | { tag?: string }
+              | undefined)
+          : undefined;
+        logger.info(
+          {
+            tag: node.tag,
+            inner: callChild?.tag,
+            from: node.attrs.from,
+            class: node.attrs.class,
+            type: node.attrs.type,
+            callId: (callChild as { attrs?: Record<string, unknown> } | undefined)?.attrs?.[
+              'call-id'
+            ],
+            sessionId: this.opts.sessionId,
+          },
+          'call-plane stanza received',
+        );
+        if (await this.voip.handleIncomingStanza(node)) {
+          break;
+        }
+        this.emit('stanza', node);
+        break;
+      }
       case 'presence':
       case 'chatstate':
         // emit for upper layers
@@ -2591,6 +2656,19 @@ export class WaClient extends EventEmitter {
   // ------------------------------------------------------------------
 
   private readonly lidToPnCache = new Map<string, string | null>();
+
+  /**
+   * Cached reverse mapping only: `<user>` of a `<user>@lid` → `<user>` of
+   * its phone-number jid, when a mapping was already learned (no network).
+   * Returns the input unchanged for PN users or unknown LIDs. Voip peers
+   * surface as LIDs — the CRM chat model needs the phone-number form.
+   */
+  public lidUserToPnUser(user: string): string {
+    const hit = this.lidToPnCache.get(`${user}@lid`);
+    if (!hit) return user;
+    const pnUser = hit.split('@')[0];
+    return pnUser || user;
+  }
 
   /**
    * Resolve LID JIDs (4014...@lid) to their phone-number JIDs via a usync

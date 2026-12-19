@@ -7,6 +7,18 @@ import { BinaryNode } from '../protocol/binary/BinaryNode.js';
 import { WaClient } from '../waweb/WaClient.js';
 import { logger } from '../config/Logger.js';
 import { FileCredsStore, initAuthCreds, WaCreds } from '../waweb/WaCreds.js';
+import { decodeAudioFrame, encodeAudioFrame, float32ToPcm16, pcm16ToFloat32 } from '../voip/pcm.js';
+import type { VoipStateEvent } from '../voip/WaVoipAdapter.js';
+
+/** Minimal structural type of a ws WebSocket — avoids hard-coupling the class. */
+export interface CallAudioWebSocket {
+  readyState: number;
+  send(data: Buffer): void;
+  on(event: 'message', cb: (data: Buffer | Uint8Array, isBinary: boolean) => void): void;
+  on(event: 'close' | 'error', cb: () => void): void;
+}
+
+export type CallEventCallback = (ev: VoipStateEvent) => void;
 
 export interface SessionOptions {
   sessionId: string;
@@ -111,6 +123,8 @@ export class Session {
   private chatReadReconcileCallbacks: ChatReadReconcileCallback[] = [];
   private chatArchivedCallbacks: ChatArchivedCallback[] = [];
   private chatPinnedCallbacks: ChatPinnedCallback[] = [];
+  private callEventCallbacks: CallEventCallback[] = [];
+  private readonly callAudioSockets = new Set<CallAudioWebSocket>();
   private leaseTimer: NodeJS.Timeout | null = null;
   private reconnectTimer: NodeJS.Timeout | null = null;
   private reconnectAttempts = 0;
@@ -443,6 +457,26 @@ export class Session {
       }
     });
 
+    // Voice-call lifecycle — the voip adapter lives on the client, so every
+    // reconnect gets fresh wiring automatically. State events fan out to the
+    // webhook layer (CRM bubbles/pushes); inbound audio feeds the call-WSS.
+    client.voip.on('state', (ev: import('../voip/WaVoipAdapter.js').VoipStateEvent) => {
+      // Clients mirror their in-call UI off these frames (the legacy bridge
+      // pushed the same {type:'state',callState,peer} shape down its WS).
+      this.broadcastCallState(ev);
+      for (const cb of this.callEventCallbacks) {
+        try {
+          cb(ev);
+        } catch {
+          // isolate callback errors
+        }
+      }
+    });
+
+    client.voip.on('audio', ({ pcm }: { callId: string; pcm: Float32Array }) => {
+      this.broadcastCallAudio(pcm);
+    });
+
     return client;
   }
 
@@ -618,6 +652,149 @@ export class Session {
   /** Expose the underlying client for message-level operations. */
   public getClient(): WaClient | null {
     return this.waClient;
+  }
+
+  // ------------------------------------------------------------------
+  // Voice calls — same pairing as messages (no second QR anywhere)
+  // ------------------------------------------------------------------
+
+  /** Fired on every call lifecycle transition (ringing/incoming/active/idle). */
+  public onCallEvent(callback: CallEventCallback): void {
+    this.callEventCallbacks.push(callback);
+  }
+
+  private requireVoip() {
+    const client = this.waClient;
+    if (!client) throw new Error('WhatsApp client not initialized');
+    if (!client.voip.available) {
+      throw new Error(client.voip.unavailableReason || 'voice calls unavailable');
+    }
+    return client.voip;
+  }
+
+  /** Normalize a dial target to a user JID. Groups are not supported yet. */
+  private static callPeerJid(to: string): string {
+    if (to.includes('@g.us')) {
+      throw new Error('group calls are not supported yet');
+    }
+    const digits = to.split('@')[0]?.replace(/\D/g, '') || '';
+    if (!digits) throw new Error('missing call destination');
+    return `${digits}@s.whatsapp.net`;
+  }
+
+  public async callDial(to: string, video = false): Promise<{ callId: string }> {
+    const voip = this.requireVoip();
+    const callId = (await voip.startCall(Session.callPeerJid(to), video)) as string;
+    return { callId };
+  }
+
+  public async callAnswer(): Promise<void> {
+    const voip = this.requireVoip();
+    const callId = voip.activeCallId();
+    if (!callId) throw new Error('no incoming call to answer');
+    await voip.acceptCall(callId);
+  }
+
+  public async callReject(): Promise<void> {
+    const voip = this.requireVoip();
+    const callId = voip.activeCallId();
+    if (!callId) return;
+    await voip.rejectCall(callId);
+  }
+
+  public async callHangup(): Promise<void> {
+    const voip = this.requireVoip();
+    const callId = voip.activeCallId();
+    if (!callId) return;
+    await voip.endCall(callId);
+  }
+
+  public callMute(mute: boolean): void {
+    const voip = this.requireVoip();
+    const callId = voip.activeCallId();
+    if (!callId) throw new Error('no active call');
+    voip.setMute(callId, mute);
+  }
+
+  public callState(): ReturnType<import('../voip/WaVoipAdapter.js').WaVoipAdapter['getState']> & {
+    available: boolean;
+  } {
+    const client = this.waClient;
+    if (!client) {
+      return {
+        available: false,
+        callState: 'idle',
+        callId: null,
+        peer: null,
+        direction: null,
+        video: false,
+        muted: false,
+      };
+    }
+    return { available: client.voip.available, ...client.voip.getState() };
+  }
+
+  // ------------------------------------------------------------------
+  // Call-audio WebSocket bridge — mobile/web clients attach here; uplink
+  // mic frames feed the zapo media plane, downlink voice fans out to every
+  // attached socket. Wire format matches the legacy bridge ([0x01|PCM16]).
+  // ------------------------------------------------------------------
+
+  public attachCallAudioSocket(ws: CallAudioWebSocket): void {
+    this.callAudioSockets.add(ws);
+    ws.on('message', (data: Buffer | Uint8Array, isBinary: boolean) => {
+      try {
+        if (!isBinary) return;
+        const frame = Buffer.isBuffer(data) ? data : Buffer.from(data as Uint8Array);
+        const pcm16 = decodeAudioFrame(frame);
+        if (!pcm16) return;
+        const client = this.waClient;
+        if (!client?.voip.available) return;
+        const callId = client.voip.activeCallId();
+        if (!callId) return;
+        client.voip.feedLiveAudio(callId, pcm16ToFloat32(pcm16));
+      } catch {
+        /* a malformed frame must never kill the socket */
+      }
+    });
+    const detach = () => {
+      this.callAudioSockets.delete(ws);
+    };
+    ws.on('close', detach);
+    ws.on('error', detach);
+  }
+
+  private broadcastCallAudio(pcm: Float32Array): void {
+    if (!this.callAudioSockets.size) return;
+    const frame = encodeAudioFrame(float32ToPcm16(pcm));
+    for (const ws of this.callAudioSockets) {
+      try {
+        if (ws.readyState === 1) ws.send(frame);
+      } catch {
+        /* drop the socket on next close/error */
+      }
+    }
+  }
+
+  private broadcastCallState(ev: VoipStateEvent): void {
+    if (!this.callAudioSockets.size) return;
+    const frame = Buffer.from(
+      JSON.stringify({
+        type: 'state',
+        callState: ev.callState,
+        peer: ev.peer,
+        direction: ev.direction,
+        video: ev.video,
+      }),
+      'utf8',
+    );
+    for (const ws of this.callAudioSockets) {
+      try {
+        if (ws.readyState === 1) ws.send(frame);
+      } catch {
+        /* drop the socket on next close/error */
+      }
+    }
   }
 
   /**

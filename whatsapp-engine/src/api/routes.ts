@@ -477,6 +477,29 @@ export function createRoutes(deps: RouteDependencies): express.Router {
           data: { qr: qr.dataUrl || qr.raw },
         });
       });
+      // Voice-call lifecycle — the payload intentionally mirrors the legacy
+      // Puppeteer bridge's shape so the CRM backend endpoint, call-log
+      // bubbles, pushes and broadcasts need zero changes.
+      session.onCallEvent((ev) => {
+        eventBus.emit('call.event', {
+          event: 'call.event',
+          session_id: sessionId,
+          timestamp: Math.floor(Date.now() / 1000),
+          data: {
+            event: 'state',
+            callState: ev.callState,
+            prevState: ev.prevState,
+            peer: ev.peer,
+            direction: ev.direction,
+            answered: ev.answered,
+            duration: ev.duration,
+            video: ev.video,
+            reason: ev.reason,
+            callId: ev.callId,
+            bridgePhone: session?.phoneNumber || '',
+          },
+        });
+      });
       activeSessions.set(sessionId, session);
     }
     return session;
@@ -1486,6 +1509,85 @@ export function createRoutes(deps: RouteDependencies): express.Router {
       });
     }
   });
+
+  // ------------------------------------------------------------------
+  // Voice calls — same multi-device pairing as messages. These endpoints
+  // replace the legacy Puppeteer call bridge entirely: no second QR, no
+  // per-number Chromium, one engine session carries both planes.
+  // ------------------------------------------------------------------
+
+  const callSession = (req: Request, res: Response): Session | null => {
+    const sessionId = req.params.id!;
+    const session = activeSessions.get(sessionId);
+    const sessionState = session?.getState();
+    if (!session || (sessionState !== 'READY' && sessionState !== 'CONNECTED')) {
+      res.status(409).json({
+        ok: false,
+        success: false,
+        err: `Session is not connected (state: ${sessionState || 'missing'})`,
+      });
+      return null;
+    }
+    return session;
+  };
+
+  router.get('/internal/sessions/:id/call/state', (req: Request, res: Response) => {
+    const session = callSession(req, res);
+    if (!session) return;
+    const st = session.callState();
+    res.json({
+      ok: true,
+      ready: st.available,
+      online: true,
+      callState: st.callState,
+      callId: st.callId,
+      peer: st.peer,
+      direction: st.direction,
+      video: st.video,
+      muted: st.muted,
+    });
+  });
+
+  router.post('/internal/sessions/:id/call/dial', async (req: Request, res: Response) => {
+    const session = callSession(req, res);
+    if (!session) return;
+    const to = String(req.body.to || '');
+    if (!to) {
+      res.status(400).json({ ok: false, err: 'missing number' });
+      return;
+    }
+    try {
+      const { callId } = await session.callDial(to, req.body.video === true);
+      res.json({ ok: true, callId });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'dial failed';
+      res.status(500).json({ ok: false, err: message });
+    }
+  });
+
+  const callCtlHandler =
+    (action: 'answer' | 'reject' | 'hangup' | 'mute') =>
+    async (req: Request, res: Response) => {
+      const session = callSession(req, res);
+      if (!session) return;
+      try {
+        if (action === 'answer') await session.callAnswer();
+        else if (action === 'reject') await session.callReject();
+        else if (action === 'hangup') await session.callHangup();
+        else session.callMute(req.body.mute !== false);
+        res.json({ ok: true });
+      } catch (err) {
+        res.status(500).json({
+          ok: false,
+          err: err instanceof Error ? err.message : `${action} failed`,
+        });
+      }
+    };
+
+  router.post('/internal/sessions/:id/call/answer', callCtlHandler('answer'));
+  router.post('/internal/sessions/:id/call/reject', callCtlHandler('reject'));
+  router.post('/internal/sessions/:id/call/hangup', callCtlHandler('hangup'));
+  router.post('/internal/sessions/:id/call/mute', callCtlHandler('mute'));
 
   // Inspect persisted/in-flight idempotency token state so Laravel can
   // reconcile timed-out or ambiguous sends deterministically before retrying.
