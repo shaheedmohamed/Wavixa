@@ -1140,6 +1140,18 @@ the gaps closed this pass:
   sheet — they arrive as chat messages with `payload.status_quote`
   (MessageBubble renders the quoted status) — matches WhatsApp.
 
+### Invisible story — persisted test privacy (2026-12-19)
+
+`postStatus` persists the request's `privacy` onto
+`whatsapp_sessions.status_privacy` (WhatsApp remembers your last audience
+— correct). **E2E test posts with `privacy.only=[self]` therefore poison
+every later post** that doesn't pass privacy explicitly — audience
+collapses to 1 jid and the story is invisible to all contacts. After any
+test post: `status_privacy = null` (→ contacts). Affected sessions 19+32
+were reset and the victim story reposted server-side (file is still in
+crm_media → new stanza, full audience, new row; old stanza REVOKE'd and
+row deleted).
+
 ### Pairing-code "Couldn't link device" (2026-12-19)
 
 `WaClient.requestPairingCode` was fire-and-forget (`sendNode`), so a code
