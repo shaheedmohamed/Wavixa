@@ -290,8 +290,12 @@ export function createRoutes(deps: RouteDependencies): express.Router {
                   status,
                   // Status view receipts arrive from=status@broadcast with
                   // participant=<viewer device jid> — the viewer identity is
-                  // what the "who watched my story" sheet needs.
+                  // what the "who watched my story" sheet needs. LID-era
+                  // stanzas may carry the identity as participant_lid/pn
+                  // instead — forward all three so Laravel can resolve it.
                   participant: node.attrs.participant,
+                  participantPn: node.attrs.participant_pn,
+                  participantLid: node.attrs.participant_lid,
                   recipient: node.attrs.recipient,
                 },
               });

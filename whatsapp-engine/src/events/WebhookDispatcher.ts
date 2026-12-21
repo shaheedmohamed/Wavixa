@@ -34,6 +34,8 @@ export class WebhookDispatcher {
       timestamp: number;
       from?: string;
       participant?: string;
+      participantPn?: string;
+      participantLid?: string;
       recipient?: string;
       timer?: NodeJS.Timeout;
     }
@@ -69,7 +71,7 @@ export class WebhookDispatcher {
     const from = String(p.from || '');
     const participant = String(p.data.participant || '');
     const recipient = String(p.data.recipient || '');
-    const key = `${p.session_id}|${status}|${from}|${participant}`;
+    const key = `${p.session_id}|${status}|${from}|${participant}|${String(p.data.participantLid || '')}`;
     let buf = this.statusBuffers.get(key);
     if (!buf) {
       buf = {
@@ -79,6 +81,8 @@ export class WebhookDispatcher {
         timestamp: p.timestamp,
         from,
         participant,
+        participantPn: String(p.data.participantPn || ''),
+        participantLid: String(p.data.participantLid || ''),
         recipient,
       };
       this.statusBuffers.set(key, buf);
@@ -107,6 +111,8 @@ export class WebhookDispatcher {
       messageIds: buf.ids,
       ...(buf.from ? { from: buf.from } : {}),
       ...(buf.participant ? { participant: buf.participant } : {}),
+      ...(buf.participantPn ? { participantPn: buf.participantPn } : {}),
+      ...(buf.participantLid ? { participantLid: buf.participantLid } : {}),
       ...(buf.recipient ? { recipient: buf.recipient } : {}),
       timestamp: buf.timestamp,
     });

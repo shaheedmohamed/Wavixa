@@ -1191,6 +1191,19 @@ the gaps closed this pass:
   (`whatsapp_pushnames`) → `+phone`. Replies to a status are NOT in the
   sheet — they arrive as chat messages with `payload.status_quote`
   (MessageBubble renders the quoted status) — matches WhatsApp.
+- **Upload UX = "Adding…", not a queue UI** (owner, 2026-12-21): the
+  per-job strip under «حالتي» was REMOVED — WhatsApp shows only the ring
+  (undimmed thumbnail + tiny clock badge on the avatar's bottom corner;
+  red ! on failure) + «جارى الإضافة…»/«تعذر الإرسال» subtitle. Pending
+  outbox items PLAY in the viewer like posted stories (media is local —
+  no overlay, no upload-pct progress, no halted auto-advance; failed =
+  «تعذر الإرسال» retry bar + ⋮ cancel).
+- **Viewers sheet rebuilt to WhatsApp's layout**: 86%-height panel —
+  top X/⋮(delete), status thumb card with eye+count overlay, «+ Add
+  status» circle → camera, audience label («جهات الاتصال»/«مشاركة مع N»),
+  «N مشاهدة» header, rows (avatar + reaction badge + name + RELATIVE time
+  «منذ ٣ دقائق» + chat icon → opens the 1:1 via `conversation_id`, carried
+  by `getStatusViewers` AND the `status.viewer` broadcast), E2EE footer.
 
 ### Invisible story — persisted test privacy (2026-12-19)
 
@@ -1203,6 +1216,27 @@ test post: `status_privacy = null` (→ contacts). Affected sessions 19+32
 were reset and the victim story reposted server-side (file is still in
 crm_media → new stanza, full audience, new row; old stanza REVOKE'd and
 row deleted).
+
+### Phone-posted own status lands as a CONTACT story (2026-12-21)
+
+A status posted on the primary phone reaches linked devices as a normal
+skmsg stanza (`from=status@broadcast`, `participant=<ownLid>:0`). The wmi
+`key` — the only carrier of `key.fromMe` — is stripped before decrypt
+output reaches emitters, and `unwrapMessage` only derives `fromMe` from
+`deviceSentMessage` wraps (which skmsg echoes don't use). The echo
+therefore surfaced as `message.received` with `fromMe:false`, and
+`recordStatus` stored it as **a stranger's story** (`is_mine=0`,
+`poster_jid=<ownLid>@lid`) — e.g. row 65343 "video by @shaheed_1007".
+
+Fix in `WhatsAppWebhookController::recordStatus`: after LID→PN resolution,
+`poster_phone === session.phone_number` ⇒ force `fromMe` → `is_mine`,
+PN poster_jid, name «أنا». Verified by replaying the exact echo payload.
+
+Some own echoes DO come `deviceSentMessage`-wrapped with only
+`senderKeyDistributionMessage` inside (no content → dropped, logged as
+`status stanza dropped: no displayable content`). Backfill channel =
+INITIAL_STATUS_V3 (`POST /internal/history/chunk-retry` `{syncType:1}`) —
+status messages carry `key.fromMe` there, which `recordStatus` honors.
 
 ### Pairing-code "Couldn't link device" (2026-12-19)
 

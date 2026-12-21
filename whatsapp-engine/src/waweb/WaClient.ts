@@ -860,6 +860,10 @@ export class WaClient extends EventEmitter {
                   recipient: node.attrs.recipient,
                   senderPn: node.attrs.sender_pn,
                   senderLid: node.attrs.sender_lid,
+                  destinationJid,
+                  contentKeys: Object.keys(unwrapped || {}).filter(
+                    (k) => (unwrapped as any)[k] != null,
+                  ),
                 },
                 'fromMe echo stanza',
               );
@@ -883,7 +887,26 @@ export class WaClient extends EventEmitter {
             const norm = normalizeMessageContent(unwrapped);
             // senderKeyDistributionMessage and other content-less frames must
             // not surface as empty chat bubbles.
-            if (!norm) continue;
+            if (!norm) {
+              // Broadcast stanzas feed the CRM story feed — a silent drop here
+              // is a missing status, so log what the frame actually carried.
+              if (node.attrs.from === 'status@broadcast') {
+                logger.info(
+                  {
+                    msgId,
+                    from: node.attrs.from,
+                    participant: node.attrs.participant,
+                    fromMe,
+                    destinationJid,
+                    contentKeys: Object.keys(unwrapped || {}).filter(
+                      (k) => (unwrapped as any)[k] != null,
+                    ),
+                  },
+                  'status stanza dropped: no displayable content',
+                );
+              }
+              continue;
+            }
 
             // Strip the :device suffix so one contact maps to one chat —
             // 40141267726363:11@lid and :7@lid are the same conversation.
