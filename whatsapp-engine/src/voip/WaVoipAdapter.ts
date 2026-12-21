@@ -518,6 +518,41 @@ export class WaVoipAdapter extends EventEmitter {
   // ------------------------------------------------------------------
   // incoming stanza routing (called from WaClient.dispatchStanza)
   // ------------------------------------------------------------------
+  /**
+   * zapo's stanza router (signaling/bridge.js) has NO case for `<reject>` —
+   * a callee declining our outgoing call vanished silently and the caller
+   * kept ringing forever (production evidence 2026-12-21: reject logged at
+   * the stanza layer, zero state events after it). Synthesize the terminal
+   * idle emission here and end the call inside zapo so its ringing session
+   * does not leak until timeout. Rejects only ever flow callee→caller, so
+   * direction 'out' is a formality — anything else is ignored.
+   */
+  private handleRemoteReject(callId: string, from: string): void {
+    const track = this.calls.get(callId);
+    if (!track || track.direction !== 'out' || track.idlePosted) return;
+    logger.info({ callId, from, prevState: track.lastState }, 'callee rejected outgoing call — ending ring');
+    track.idlePosted = true;
+    const duration = track.connectedAt ? Math.max(0, Math.round((Date.now() - track.connectedAt) / 1000)) : 0;
+    this.emit('state', {
+      callId,
+      callState: 'idle',
+      prevState: track.lastState === 'idle' ? 'ringing' : track.lastState,
+      peer: track.peer,
+      direction: track.direction,
+      video: track.video,
+      answered: track.answered,
+      duration,
+      reason: 'declined',
+    } satisfies VoipStateEvent);
+    setTimeout(() => this.calls.delete(callId), 60_000).unref?.();
+    // Free zapo's ringing session — best-effort, the UI already ended.
+    try {
+      void this.coordinator?.endCall?.(callId)?.catch?.(() => undefined);
+    } catch {
+      /* cleanup must never break the terminal emission above */
+    }
+  }
+
   public async handleIncomingStanza(node: BinaryNode): Promise<boolean> {
     if (!this.coordinator) return false;
     try {
@@ -533,6 +568,9 @@ export class WaVoipAdapter extends EventEmitter {
       }
       if (callId && inner?.tag === 'accept') {
         this.outgoingAccepted.add(callId);
+      }
+      if (callId && inner?.tag === 'reject') {
+        this.handleRemoteReject(callId, from);
       }
     } catch {
       /* tracking must never break routing */

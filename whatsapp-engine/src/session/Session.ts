@@ -785,6 +785,8 @@ export class Session {
         peer: ev.peer,
         direction: ev.direction,
         video: ev.video,
+        reason: ev.reason,
+        answered: ev.answered,
       }),
       'utf8',
     );
