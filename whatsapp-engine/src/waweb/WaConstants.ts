@@ -6,7 +6,7 @@ import crypto from 'crypto';
  */
 
 /** Active WhatsApp Web client version reported in ClientPayload */
-export const WA_WEB_VERSION: [number, number, number] = [2, 3000, 1047447330];
+export const WA_WEB_VERSION: [number, number, number] = [2, 3000, 1060042243];
 
 /** WebSocket endpoint and HTTP origin */
 export const WA_WEBSOCKET_URL = 'wss://web.whatsapp.com/ws/chat';
