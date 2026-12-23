@@ -210,13 +210,15 @@ export class MediaManager {
         else if (opts.mimetype.includes('mp3')) ext = 'mp3';
       }
 
-      const filename = `media_${Date.now()}_${crypto.randomBytes(6).toString('hex')}.${ext}`;
+      const filename = `media_${crypto.createHash('sha256').update(decrypted).digest('hex').slice(0, 32)}.${ext}`;
       const storageDir = '/var/www/Wavixa/backend/public/storage/crm_media';
       if (!fs.existsSync(storageDir)) {
         fs.mkdirSync(storageDir, { recursive: true });
       }
       const filePath = path.join(storageDir, filename);
-      await fs.promises.writeFile(filePath, decrypted);
+      if (!fs.existsSync(filePath) || fs.statSync(filePath).size === 0) {
+        await fs.promises.writeFile(filePath, decrypted);
+      }
 
       return `/storage/crm_media/${filename}`;
     } catch (err) {
@@ -287,12 +289,15 @@ export class MediaManager {
         const tail = mimetype.split('/')[1]?.split(';')[0];
         if (tail && /^[a-z0-9]{2,5}$/i.test(tail)) ext = tail.toLowerCase();
       }
-      const filename = `media_${Date.now()}_${crypto.randomBytes(6).toString('hex')}.${ext}`;
+      const filename = `media_${crypto.createHash('sha256').update(rawBytes).digest('hex').slice(0, 32)}.${ext}`;
       const storageDir = '/var/www/Wavixa/backend/public/storage/crm_media';
       if (!fs.existsSync(storageDir)) {
         fs.mkdirSync(storageDir, { recursive: true });
       }
-      fs.writeFileSync(path.join(storageDir, filename), rawBytes);
+      const filePath = path.join(storageDir, filename);
+      if (!fs.existsSync(filePath) || fs.statSync(filePath).size === 0) {
+        fs.writeFileSync(filePath, rawBytes);
+      }
       return `/storage/crm_media/${filename}`;
     } catch (err) {
       logger.warn({ err }, 'Failed to save outbound media copy');
