@@ -11,6 +11,7 @@ export type EngineEvent =
   | 'message.sent'
   | 'message.failed'
   | 'message.status'
+  | 'status.self_read'
   | 'message.media'
   | 'message.revoked'
   | 'chat.read'

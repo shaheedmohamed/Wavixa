@@ -262,7 +262,6 @@ export function createRoutes(deps: RouteDependencies): express.Router {
                 : !type || type === 'delivery'
                   ? 'delivered'
                   : undefined;
-            if (!status) return;
             // WhatsApp batches receipts: extra ids ride inside
             // <list><item id="…"/> children — forwarding only attrs.id leaves
             // earlier messages stuck on gray ticks.
@@ -279,6 +278,34 @@ export function createRoutes(deps: RouteDependencies): express.Router {
                 if (iid) ids.add(String(iid));
               }
             }
+            // Own-device status views: when statuses get watched on the
+            // PRIMARY phone, it syncs the read position to linked devices
+            // via read-self/played-self receipts (from=status@broadcast,
+            // participant=<poster>). Laravel marks those rows viewed_at so
+            // the viewer opens at the first UNSEEN story instead of
+            // replaying already-watched ones — same as WhatsApp.
+            if (
+              !status &&
+              (type === 'read-self' || type === 'played-self') &&
+              (node.attrs.from === 'status@broadcast' ||
+                node.attrs.recipient === 'status@broadcast')
+            ) {
+              if (ids.size) {
+                eventBus.emit('status.self_read', {
+                  event: 'status.self_read',
+                  session_id: sessionId,
+                  timestamp: Math.floor(Date.now() / 1000),
+                  data: {
+                    messageIds: [...ids],
+                    participant: node.attrs.participant,
+                    participantPn: node.attrs.participant_pn,
+                    participantLid: node.attrs.participant_lid,
+                  },
+                });
+              }
+              return;
+            }
+            if (!status) return;
             for (const id of ids) {
               eventBus.emit('message.status', {
                 event: 'message.status',

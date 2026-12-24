@@ -350,6 +350,20 @@ export class WebhookDispatcher {
       void this.dispatchUnifiedWebhook(p);
     });
 
+    // Own-phone status views (read-self/played-self on status@broadcast) —
+    // Laravel marks the referenced rows viewed_at so the CRM viewer opens
+    // at the first unseen story like WhatsApp.
+    bus.on('status.self_read', (p) => {
+      void this.notifyLaravel('whatsapp/status-self-read', {
+        userId: p.session_id,
+        messageIds: p.data.messageIds,
+        ...(p.data.participant ? { participant: p.data.participant } : {}),
+        ...(p.data.participantPn ? { participantPn: p.data.participantPn } : {}),
+        ...(p.data.participantLid ? { participantLid: p.data.participantLid } : {}),
+        timestamp: p.timestamp,
+      });
+    });
+
     // Media that finished decrypting after the message row was created —
     // Laravel patches media_url so the CRM can render the file.
     bus.on('message.media', async (p) => {
