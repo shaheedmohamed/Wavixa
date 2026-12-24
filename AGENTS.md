@@ -554,7 +554,11 @@ filled". Three compounding root causes, all fixed:
    corrupted/reordered frame permanently burned its key, making redelivery
    undecryptable forever. Fix: transactional decrypt — `cloneSessionEntry`
    (SessionTypes.ts) clones chains/counters, and the mutated session is only
-   committed after MAC+plaintext verify. Test: `signal-transaction.test.ts`.
+   committed after MAC+plaintext verify. `SenderKeyCipher` (skmsg — groups
+   and statuses) got the same transactional treatment in a follow-up: the
+   ratchet/stash mutations now happen on a clone and only commit after the
+   plaintext verifies. Tests: `signal-transaction.test.ts`,
+   `sender-key-transaction.test.ts`.
 3. **Every `saveCreds` fully serialized tens of MB.** `signalSessions` +
    `signalSenderKeys` grow huge; `JSON.stringify` of the whole blob measured
    330-980ms PER SAVE, blocking the event loop several times per second
