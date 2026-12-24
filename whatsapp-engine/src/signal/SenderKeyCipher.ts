@@ -86,10 +86,19 @@ export class SenderKeyCipher {
     const signature = buf.subarray(buf.length - 64);
     const msg = await WaProto.decodeSenderKeyMessage(serialized.subarray(1));
     const name = SenderKeyStore.name(groupJid, authorJid);
-    const state = this.store.load(name);
-    if (!state || state.keyId !== Number(msg.id)) {
+    const stored = this.store.load(name);
+    if (!stored || stored.keyId !== Number(msg.id)) {
       throw new Error(`No sender key for ${name} (want id ${msg.id})`);
     }
+    // Transactional decrypt — work on a copy so a failure AFTER the
+    // signature check (chain desync, corrupt-but-validly-resigned frame)
+    // cannot consume stashed keys or ratchet the live state forward. The
+    // stored record is only replaced once the plaintext verifies — the
+    // same transactional rule SessionCipher follows for pairwise frames.
+    const state: SenderKeyStateData = {
+      ...stored,
+      messageKeys: { ...(stored.messageKeys || {}) },
+    };
 
     this.verifySignature(state, serialized, signature);
     const requestedIter = Number(msg.iteration);
