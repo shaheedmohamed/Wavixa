@@ -49,9 +49,17 @@ export class SenderKeyStore {
   }
 
   public store(name: string, state: SenderKeyStateData): void {
-    this.keys.set(name, state);
+    // Copy-on-write: FileCredsStore reuses serialized fragments by entry object
+    // identity. Replacing the object on every ratchet commit is what makes that
+    // cache correct while avoiding a full-creds reserialization per message.
+    const committed: SenderKeyStateData = {
+      ...state,
+      messageKeys: { ...(state.messageKeys || {}) },
+      ...(state.distributedTo ? { distributedTo: { ...state.distributedTo } } : {}),
+    };
+    this.keys.set(name, committed);
     this.creds.signalSenderKeys = this.creds.signalSenderKeys || {};
-    this.creds.signalSenderKeys[name] = state;
+    this.creds.signalSenderKeys[name] = committed;
     this.onPersist();
   }
 

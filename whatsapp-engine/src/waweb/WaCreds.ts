@@ -167,12 +167,63 @@ export class FileCredsStore {
   private readonly dir: string;
   private readonly writeChains = new Map<string, Promise<void>>();
   private readonly pendingSnapshots = new Map<string, string>();
+  /** Per-entry serialized fragments for the huge copy-on-write Signal maps. */
+  private readonly serializationCache = new Map<
+    string,
+    Map<string, { source: unknown; json: string }>
+  >();
 
   constructor(baseDir?: string) {
     this.dir =
       baseDir ||
       path.resolve(process.env.ENGINE_DATA_DIR || path.join(process.cwd(), 'data'), 'creds');
     fs.mkdirSync(this.dir, { recursive: true, mode: 0o700 });
+  }
+
+  /**
+   * Serialize creds without reserializing every untouched Signal session.
+   *
+   * `signalSessions` can hold tens of MB across hundreds of peers; a naive
+   * JSON.stringify of the whole creds object takes seconds and blocks the
+   * WhatsApp event loop. Entries in those two maps are copy-on-write (a
+   * mutation is always committed by replacing that entry object), so their
+   * serialized fragments can be reused by object identity. All other fields
+   * are small enough to serialize normally. The output is byte-for-byte the
+   * same shape as JSON.stringify(creds, BufferJSON.replacer).
+   */
+  private serializeCreds(sessionId: string, creds: WaCreds): string {
+    const previous = this.serializationCache.get(sessionId) || new Map();
+    const next = new Map<string, { source: unknown; json: string }>();
+    const parts: string[] = [];
+    const incrementalMaps = new Set(['signalSessions', 'signalSenderKeys']);
+
+    for (const [key, value] of Object.entries(creds as unknown as Record<string, unknown>)) {
+      if (value === undefined) continue;
+      let encoded: string | undefined;
+      if (incrementalMaps.has(key) && value && typeof value === 'object' && !Buffer.isBuffer(value)) {
+        const inner: string[] = [];
+        for (const [entryKey, entryValue] of Object.entries(value as Record<string, unknown>)) {
+          if (entryValue === undefined) continue;
+          const cacheKey = `${key}\n${entryKey}`;
+          const cached = previous.get(cacheKey);
+          const entryJson =
+            cached && cached.source === entryValue
+              ? cached.json
+              : JSON.stringify(entryValue, BufferJSON.replacer);
+          if (entryJson === undefined) continue;
+          next.set(cacheKey, { source: entryValue, json: entryJson });
+          inner.push(`${JSON.stringify(entryKey)}:${entryJson}`);
+        }
+        encoded = `{${inner.join(',')}}`;
+      } else {
+        encoded = JSON.stringify(value, BufferJSON.replacer);
+      }
+      if (encoded === undefined) continue;
+      parts.push(`${JSON.stringify(key)}:${encoded}`);
+    }
+
+    this.serializationCache.set(sessionId, next);
+    return `{${parts.join(',')}}`;
   }
 
   private fileFor(sessionId: string): string {
@@ -190,7 +241,7 @@ export class FileCredsStore {
   }
 
   public save(sessionId: string, creds: WaCreds): void {
-    const json = JSON.stringify(creds, BufferJSON.replacer);
+    const json = this.serializeCreds(sessionId, creds);
     const queued = this.pendingSnapshots.has(sessionId);
     this.pendingSnapshots.set(sessionId, json);
     if (queued) return;
@@ -214,7 +265,7 @@ export class FileCredsStore {
     this.pendingSnapshots.delete(sessionId);
     const file = this.fileFor(sessionId);
     const tmp = `${file}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(creds, BufferJSON.replacer), { mode: 0o600 });
+    fs.writeFileSync(tmp, this.serializeCreds(sessionId, creds), { mode: 0o600 });
     fs.renameSync(tmp, file);
   }
 
@@ -222,6 +273,7 @@ export class FileCredsStore {
     // Drop any queued write first — a pending snapshot flushing after the
     // unlink would silently resurrect the credentials we just removed.
     this.pendingSnapshots.delete(sessionId);
+    this.serializationCache.delete(sessionId);
     const file = this.fileFor(sessionId);
     if (fs.existsSync(file)) {
       fs.unlinkSync(file);

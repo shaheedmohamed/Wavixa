@@ -143,6 +143,48 @@ export class SessionRecord {
   }
 }
 
+/**
+ * Copy-on-write snapshot of a session entry. Buffers are immutable key
+ * material and can be shared; every mutable container/counter is cloned so a
+ * failed decrypt cannot consume a message key or advance a ratchet in the
+ * stored record. Signal decryption is only committed after MAC+plaintext
+ * verification succeeds.
+ */
+export const cloneSessionEntry = (session: SessionEntry): SessionEntry => {
+  const chains: Record<string, Chain> = {};
+  for (const [key, chain] of Object.entries(session._chains || {})) {
+    chains[key] = {
+      chainKey: { ...chain.chainKey },
+      chainType: chain.chainType,
+      messageKeys: { ...chain.messageKeys },
+    };
+  }
+  return {
+    registrationId: session.registrationId,
+    currentRatchet: {
+      rootKey: session.currentRatchet.rootKey,
+      ephemeralKeyPair: {
+        privKey: session.currentRatchet.ephemeralKeyPair.privKey,
+        pubKey: session.currentRatchet.ephemeralKeyPair.pubKey,
+      },
+      lastRemoteEphemeralKey: session.currentRatchet.lastRemoteEphemeralKey,
+      previousCounter: session.currentRatchet.previousCounter,
+    },
+    indexInfo: { ...session.indexInfo },
+    pendingPreKey: session.pendingPreKey ? { ...session.pendingPreKey } : undefined,
+    _chains: chains,
+  };
+};
+
+export const cloneSessionRecord = (record: SessionRecord): SessionRecord => {
+  const clone = new SessionRecord();
+  clone.version = record.version;
+  for (const [key, entry] of Object.entries(record.sessions || {})) {
+    clone.sessions[key] = cloneSessionEntry(entry);
+  }
+  return clone;
+};
+
 // Chain helpers on a session entry
 export const sessionAddChain = (session: SessionEntry, key: Buffer, chain: Chain): void => {
   session._chains[keyToBase64(key)] = chain;

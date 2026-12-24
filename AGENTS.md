@@ -510,15 +510,13 @@ to `wavixa-engine.service` — the custom protocol engine in `whatsapp-engine/` 
 `npm run build` -> `dist/`). The older `whatsapp-service` (whatsapp-web.js, port 3002)
 still runs but is not on the send path.
 
-**CRITICAL — two engine copies exist.** `wavixa-engine.service` runs
-`/var/www/Wavixa/whatsapp-engine/dist/index.js` (WorkingDirectory in the unit
-file), NOT `/var/www/WavixaCRM/whatsapp-engine`. The WavixaCRM copy is a repo
-clone; the Wavixa copy is what production actually executes — and it may carry
-hotfixes the repo lacks (e.g. the 2026-10 prekey-eviction patch). Always apply
-engine changes to BOTH trees, `npm run build` in `/var/www/Wavixa/whatsapp-engine`,
-and `systemctl restart wavixa-engine`. Building only the WavixaCRM copy fixes
-nothing in production (this happened once — a fix sat unbuilt in the repo while
-the live dist stayed old).
+**CRITICAL — only ONE engine tree exists (verified 2026-12-24).**
+`wavixa-engine.service` runs `/var/www/Wavixa/whatsapp-engine/dist/index.js`,
+and that tree IS the git repo checkout (this repo). The historical second copy
+at `/var/www/WavixaCRM/whatsapp-engine` NO LONGER EXISTS — older notes here
+(and in WavixaCRM/AGENTS.md) still describe copying changes between trees;
+ignore that step. Workflow: edit src here, `npm run build`,
+`systemctl restart wavixa-engine`, commit.
 
 The engine delivers webhooks over **loopback HTTP**: `LARAVEL_API_URL=http://127.0.0.1:8089/api`
 (local vhost `/etc/nginx/sites-available/wavixa-internal` -> `/var/www/Wavixa/backend/public`)
@@ -529,6 +527,94 @@ arrived at Laravel truncated (body_len < Content-Length), failed HMAC verificati
 fired false-positive `invalid_service_signature` critical fraud alerts while silently
 dropping history chunks. Keep webhooks on loopback; never repoint them at the public
 domain.
+
+### Decrypt-retry livelock — engine at 85% CPU for 20h (2026-12-24, RESOLVED)
+
+Owner report: calls/statuses failing, messages delayed, whole app sluggish.
+Server evidence: load average 13, engine at 85% CPU with **17h43m CPU time in
+20h uptime**; 146k "incoming message decrypt failed", 84k "queued retry
+request", 37k "sent decryption retry request" in the session log — 96% of
+them `status@broadcast` stanzas failing with "Key used already or never
+filled". Three compounding root causes, all fixed:
+
+1. **Retry budget was memory-only.** `sendRetryRequest` capped retries at 5
+   per message key — but the counter Map reset on every restart/reconnect,
+   so permanently-undecryptable status stanzas (sender key genuinely gone)
+   got endless fresh 5-retry rounds. Each retry made the peer re-encrypt and
+   resend; the resend failed again — a peer-mediated feedback loop. Fix:
+   budget persisted into creds (`retryRequestCounters`, debounced 2s writes,
+   2h TTL, 5k entries max) AND the incoming stanza's wire `count` attribute
+   seeds the counter (`nextRetryRequestCount` — continue from the peer's
+   count, never restart). Mirrors WhatsApp Web's `MAX_WIRE_RETRY_COUNT=5`.
+   Tests: `tests/unit/retry-budget.test.ts`. Production proof after restart:
+   exactly 5 retries per poisoned id then "budget exhausted" suppression;
+   the pre-restart resend tail drained in ~10 minutes and CPU fell
+   85%→single digits.
+2. **`SessionCipher` consumed one-time message keys on MAC failure.** A
+   corrupted/reordered frame permanently burned its key, making redelivery
+   undecryptable forever. Fix: transactional decrypt — `cloneSessionEntry`
+   (SessionTypes.ts) clones chains/counters, and the mutated session is only
+   committed after MAC+plaintext verify. Test: `signal-transaction.test.ts`.
+3. **Every `saveCreds` fully serialized tens of MB.** `signalSessions` +
+   `signalSenderKeys` grow huge; `JSON.stringify` of the whole blob measured
+   330-980ms PER SAVE, blocking the event loop several times per second
+   under load — this was the app-wide latency amplifier. Fix: incremental
+   serialization in `FileCredsStore` (`WaCreds.ts`) — per-entry cached
+   serialization for the two big maps, copy-on-write detection. **Entries
+   must be REPLACED, not mutated in place** — `SenderKeyStore.store` was
+   changed to clone-on-write for exactly this reason. Test:
+   `creds-store.test.ts`.
+
+Diagnostic value: the decrypt-failure log line itself is cheap — count
+`sent decryption retry request` vs `budget exhausted` to tell an active
+storm from harmless redelivery noise. Redelivered poisoned stanzas still
+log failures after the fix (they're acked, but the peer resends already in
+flight keep arriving once); what matters is zero new retry requests.
+
+### WhatsApp mass logout + pairing refusal — deprecated client build (2026-12-22, RESOLVED)
+
+Every linked session dropped simultaneously at ~00:02 and NOTHING could
+reconnect or pair — the engine accepted connect commands yet produced zero
+outbound sockets and zero logs. Root cause: **WhatsApp hard-deprecated the
+client build** the engine reports in ClientPayload
+(`WA_WEB_VERSION` in `src/waweb/WaConstants.ts`). The server completes the
+noise handshake, then answers the login with `<failure reason="405"/>` a few
+seconds in (surfaced as `Connection Failure, statusCode:405` in the close
+event). Fresh pairing dies the same way before the QR ref is ever issued —
+hence «جاري تهيئة جلسة الربط» forever with `qr:null`.
+
+Diagnosis traps that burned hours: the engine keeps writing the big creds
+file during failed reconnect loops (prekey churn — NOT sync progress);
+`lsof` misses IPv6 sockets — count `/proc/net/tcp6` state-01 rows instead;
+and `client.connect()` returning without throwing proves nothing because the
+paired path swallows `waitForOpen` — you must watch the `open`/`close` events.
+Also: never run standalone WaClient tests with live production creds while the
+engine is up — two live clients on one account trigger conflict drops.
+
+Fix: bump `WA_WEB_VERSION` to the build Baileys master tracks (fetched from
+`https://raw.githubusercontent.com/WhiskeySockets/Baileys/master/src/Defaults/index.ts`)
+— login succeeds instantly. **This WILL recur** — when sessions mass-drop
+again, FIRST compare the constant against Baileys master before any other
+debugging. A dynamic version resolver is the pending durable fix.
+
+### Callee <reject> never ended the caller's ring (2026-12-21) — zapo drops the stanza
+
+Owner report: «لما حد بيكنسل وانا برن … بيكمل رن». Production evidence
+(reject stanzas logged 03:50:36 / 00:32:09 / 00:45:07 with zero state events
+after them): zapo's `routeCallStanza` switch (signaling/bridge.js) handles
+every call inner tag EXCEPT `reject` — the library can SEND one
+(lifecycle.js) but never processes an incoming decline, so no `ended` event
+ever fired and the caller rang until manual cancel. Fixed engine-side in
+`WaVoipAdapter.handleRemoteReject`: intercept inner-tag `reject` for tracked
+outgoing calls before dispatch, synthesize the terminal idle emission
+(reason `declined`, prevState preserved) and best-effort `endCall` inside
+zapo. `Session.broadcastCallState` now forwards `reason`+`answered` down the
+audio WS; the CRM realtime payload already carried reason end-to-end.
+App-side (callService) flashes «تم رفض المكالمة»/«الخط مشغول»/«لم يتم الرد»
+for ~2.4s before closing instead of vanishing silently. The caller-CANCEL
+direction (terminate) was never broken — zapo's handleCallTerminate covers
+it. Verified by harness: synthetic reject → exactly one idle event with
+reason=declined; incoming-direction rejects ignored.
 
 ### Voice calls INSIDE the engine (2026-12-20) — @zapo-js/voip, one QR for messages+calls
 
@@ -1237,6 +1323,27 @@ Some own echoes DO come `deviceSentMessage`-wrapped with only
 `status stanza dropped: no displayable content`). Backfill channel =
 INITIAL_STATUS_V3 (`POST /internal/history/chunk-retry` `{syncType:1}`) —
 status messages carry `key.fromMe` there, which `recordStatus` honors.
+
+### Phone-watched statuses → viewer "first unseen" (2026-12-21)
+
+Complaint: opening a contact's ring always replayed from the oldest story
+even ones already watched on the phone's WhatsApp. Root causes found:
+
+1. `whatsapp_statuses.viewed_at` only tracked views done INSIDE the CRM app.
+   Phone-side watches sync to linked devices via TWO channels — both were
+   dropped: (a) `receipt type=read-self|played-self` from=`status@broadcast`
+   (participant=poster) — routes.ts filtered them as non-delivery; now emits
+   `status.self_read` → `POST /api/whatsapp/status-self-read` →
+   `WhatsAppWebhookController::statusSelfRead` stamps viewed_at on
+   session+is_mine=0 rows matching message_ids. (b) app-state
+   `markChatAsRead` on the broadcast "chat" — `chat.read` events flow but
+   `chatRead` found no conversation; `markBroadcastStatusesRead()` helper
+   now stamps all unseen incoming statuses `posted_at <= lastMessageTimestamp`
+   (both the reconcile loop and the single-read path handle `@broadcast`).
+   Both fire `status.self_read` CrmRealtimeEvent → StatusesScreen refetches.
+2. `StatusViewer.swapRing` auto-advance always restarted at index 0 —
+   default startAt now computes firstUnseen on the reversed (oldest-first)
+   sequence, same formula as the open path.
 
 ### Pairing-code "Couldn't link device" (2026-12-19)
 

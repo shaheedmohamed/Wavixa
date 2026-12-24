@@ -8,6 +8,8 @@ import {
 } from './SignalCrypto.js';
 import {
   ChainType,
+  cloneSessionEntry,
+  cloneSessionRecord,
   SessionRecord,
   sessionAddChain,
   sessionDeleteChain,
@@ -50,8 +52,11 @@ export class SessionCipher {
     const ourIdentityKey = this.store.getOurIdentity();
     const record = this.store.loadSession(this.addr);
     if (!record) throw new Error('No sessions');
-    const session = record.getOpenSession();
-    if (!session) throw new Error('No open session');
+    const openSession = record.getOpenSession();
+    if (!openSession) throw new Error('No open session');
+    // Encrypting consumes a sending-chain key. Work on a copy and commit only
+    // after the wire frame is fully built — a mid-encode failure must not burn it.
+    const session = cloneSessionEntry(openSession);
 
     const remoteIdentityKey = session.indexInfo.remoteIdentityKey;
     const chain = sessionGetChain(session, session.currentRatchet.ephemeralKeyPair.pubKey);
@@ -112,6 +117,7 @@ export class SessionCipher {
       body = result;
     }
 
+    record.setSession(session);
     this.store.storeSession(this.addr, record);
     return { type, body, registrationId: session.registrationId };
   }
@@ -130,11 +136,12 @@ export class SessionCipher {
       defaults: false,
     });
 
-    let record = this.store.loadSession(this.addr);
-    if (!record) {
-      if (preKeyProto.registrationId == null) throw new Error('No registrationId');
-      record = new SessionRecord();
-    }
+    const storedRecord = this.store.loadSession(this.addr);
+    if (!storedRecord && preKeyProto.registrationId == null) throw new Error('No registrationId');
+    // X3DH + the first decrypt are one transaction. If the whisper payload is
+    // bad, neither the newly-created session nor the prekey state may be
+    // committed — otherwise the legitimate retry becomes permanently unreadable.
+    let record = storedRecord ? cloneSessionRecord(storedRecord) : new SessionRecord();
 
     const builder = new SessionBuilder(this.store, this.addr);
     const preKeyId = await builder.initIncoming(record, {
@@ -163,9 +170,14 @@ export class SessionCipher {
 
     const errs: Error[] = [];
     for (const session of sessions) {
+      // A wrong-session attempt may step ratchets/fill chains before its MAC
+      // fails. Never let that trial mutate the stored session: only the clone
+      // that verifies successfully is committed back into the record.
+      const trial = cloneSessionEntry(session);
       try {
-        const plaintext = await this.doDecryptWhisperMessage(data, session);
-        session.indexInfo.used = Date.now();
+        const plaintext = await this.doDecryptWhisperMessage(data, trial);
+        trial.indexInfo.used = Date.now();
+        record.setSession(trial);
         this.store.storeSession(this.addr, record);
         return plaintext;
       } catch (e) {

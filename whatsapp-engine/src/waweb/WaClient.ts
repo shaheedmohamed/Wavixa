@@ -307,6 +307,7 @@ export class WaClient extends EventEmitter {
     );
     this.senderKeyCipher = new SenderKeyCipher(this.senderKeyStore);
     this.loadSentCache();
+    this.loadRetryRequestCounters();
     // Voice calls ride the SAME multi-device session as messages — one QR
     // pairing activates both. The adapter wraps the @zapo-js/voip signaling +
     // media stack, bridging it onto this client's signal/transport primitives.
@@ -1552,8 +1553,20 @@ export class WaClient extends EventEmitter {
     logger.info({ msgId, requesterJid, attempts }, 're-encrypted message after retry receipt');
   }
 
-  /** How many retry requests we sent per message+device (loop guard). */
-  private readonly retryRequestsSent = new Map<string, number>();
+  /**
+   * How many retry requests we sent per message+device (loop guard). This is
+   * deliberately durable: a reconnect/process restart must not reset the
+   * budget, or an undecryptable stanza and its peer resend feedback-loop
+   * forever. The value also continues from the `<enc count>` carried by the
+   * peer's resend, matching WhatsApp Web/Baileys behavior.
+   */
+  private readonly retryRequestsSent = new Map<string, { count: number; at: number }>();
+  private retryCountersDirty = false;
+  private retryCountersTimer: NodeJS.Timeout | null = null;
+  private static readonly MAX_INCOMING_RETRY_REQUESTS = 5;
+  private static readonly RETRY_COUNTER_TTL_MS = 2 * 60 * 60 * 1000;
+  private static readonly MAX_RETRY_COUNTER_ENTRIES = 5000;
+  private static readonly RETRY_COUNTER_SAVE_INTERVAL_MS = 2000;
 
   /** Stanzas whose retry request failed to send (socket flap) — kept until
    *  the next reconnect drains them. The backlog flush right after a
@@ -1679,6 +1692,118 @@ export class WaClient extends EventEmitter {
     }
   }
 
+  private retryCountersFile(): string | null {
+    if (!this.opts.sessionId) return null;
+    const safe = this.opts.sessionId.replace(/[^a-zA-Z0-9_-]/g, '_');
+    return path.join('data', 'retry-counters', `${safe}.json`);
+  }
+
+  private loadRetryRequestCounters(): void {
+    const file = this.retryCountersFile();
+    if (!file || !fs.existsSync(file)) return;
+    try {
+      const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as Record<
+        string,
+        { count?: unknown; at?: unknown }
+      >;
+      const now = Date.now();
+      for (const [key, entry] of Object.entries(raw || {})) {
+        const count = Number(entry?.count);
+        const at = Number(entry?.at);
+        if (!Number.isFinite(count) || count <= 0) continue;
+        if (!Number.isFinite(at) || now - at > WaClient.RETRY_COUNTER_TTL_MS) continue;
+        this.retryRequestsSent.set(key, { count, at });
+      }
+      this.pruneRetryRequestCounters(now);
+    } catch {
+      // A corrupt budget file is non-fatal — the wire retry count still caps loops.
+    }
+  }
+
+  private pruneRetryRequestCounters(now = Date.now()): void {
+    let changed = false;
+    for (const [key, entry] of this.retryRequestsSent) {
+      if (now - entry.at > WaClient.RETRY_COUNTER_TTL_MS) {
+        this.retryRequestsSent.delete(key);
+        changed = true;
+      }
+    }
+    if (this.retryRequestsSent.size > WaClient.MAX_RETRY_COUNTER_ENTRIES) {
+      const oldest = [...this.retryRequestsSent.entries()].sort((a, b) => a[1].at - b[1].at);
+      const excess = this.retryRequestsSent.size - WaClient.MAX_RETRY_COUNTER_ENTRIES;
+      for (const [key] of oldest.slice(0, excess)) {
+        this.retryRequestsSent.delete(key);
+        changed = true;
+      }
+    }
+    if (changed) {
+      this.retryCountersDirty = true;
+      this.scheduleRetryCountersSave();
+    }
+  }
+
+  private scheduleRetryCountersSave(): void {
+    if (this.retryCountersTimer || !this.retryCountersFile()) return;
+    this.retryCountersTimer = setTimeout(() => {
+      this.retryCountersTimer = null;
+      if (this.retryCountersDirty) this.saveRetryRequestCounters();
+    }, WaClient.RETRY_COUNTER_SAVE_INTERVAL_MS);
+  }
+
+  private saveRetryRequestCounters(): void {
+    const file = this.retryCountersFile();
+    if (!file) return;
+    try {
+      this.pruneRetryRequestCounters();
+      fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+      const out: Record<string, { count: number; at: number }> = {};
+      for (const [key, entry] of this.retryRequestsSent) out[key] = entry;
+      const tmp = `${file}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify(out), { mode: 0o600 });
+      fs.renameSync(tmp, file);
+      this.retryCountersDirty = false;
+    } catch {
+      // Best-effort durability — memory + the peer's wire count still bound the loop.
+    }
+  }
+
+  private flushRetryRequestCounters(): void {
+    if (this.retryCountersTimer) {
+      clearTimeout(this.retryCountersTimer);
+      this.retryCountersTimer = null;
+    }
+    if (this.retryCountersDirty) this.saveRetryRequestCounters();
+  }
+
+  /** Highest positive integer `count` on incoming `<enc>` children, or 0. */
+  private incomingEncRetryCount(node: BinaryNode): number {
+    let maxCount = 0;
+    for (const enc of getBinaryNodeChildren(node, 'enc')) {
+      const parsed = Number(enc.attrs.count);
+      if (Number.isInteger(parsed) && parsed > maxCount) maxCount = parsed;
+    }
+    return maxCount;
+  }
+
+  /**
+   * Atomically continue the per-message retry budget. The peer's own wire
+   * count is a lower bound, so restarting the process (or losing the tail of
+   * the tiny durable cache) can never start a fresh five-request round for a
+   * message WhatsApp already re-encrypted at the limit.
+   */
+  private nextRetryRequestCount(key: string, wireCount = 0): number | null {
+    const now = Date.now();
+    this.pruneRetryRequestCounters(now);
+    const stored = this.retryRequestsSent.get(key)?.count || 0;
+    const base = Math.max(stored, wireCount);
+    if (base >= WaClient.MAX_INCOMING_RETRY_REQUESTS) return null;
+    const next = base + 1;
+    this.retryRequestsSent.set(key, { count: next, at: now });
+    this.retryCountersDirty = true;
+    this.scheduleRetryCountersSave();
+    return next;
+  }
+
   private async sendRetryRequest(node: BinaryNode, forceIncludeKeys = false): Promise<void> {
     const msgId = node.attrs.id;
     const from = node.attrs.from;
@@ -1689,14 +1814,20 @@ export class WaClient extends EventEmitter {
     if (!sender) return;
 
     const key = `${msgId}|${rawSender}`;
-    const count = (this.retryRequestsSent.get(key) || 0) + 1;
-    this.retryRequestsSent.set(key, count);
-    if (count > 5 || this.retryRequestsSent.size > 500) {
-      if (this.retryRequestsSent.size > 500) this.retryRequestsSent.clear();
-      if (count > 5) return;
+    const count = this.nextRetryRequestCount(key, this.incomingEncRetryCount(node));
+    if (count === null) {
+      logger.debug(
+        { msgId, from, wireCount: this.incomingEncRetryCount(node) },
+        'decryption retry suppressed — budget exhausted',
+      );
+      return;
     }
 
-    const includeKeys = forceIncludeKeys || count === 1 || count % 5 === 0;
+    // WhatsApp Web's staged recovery: the first retry asks the peer to reuse
+    // the current session; later retries carry a fresh key bundle so it can
+    // recreate a broken session. Never clear/restart the counter — that was
+    // the infinite status retry storm.
+    const includeKeys = forceIncludeKeys || count > 1;
 
     const content: BinaryNode[] = [
       {
@@ -5564,15 +5695,20 @@ export class WaClient extends EventEmitter {
    * One-time prekeys kept locally (for pkmsg decrypt of retried messages).
    * Unbounded growth livelocked the engine — see sendRetryRequest.
    */
-  private static readonly MAX_STORED_RETRY_PREKEYS = 512;
+  private static readonly MAX_STORED_RETRY_PREKEYS = 4096;
   private static readonly MAX_STORED_BULK_PREKEYS = 8192;
 
   /**
-   * creds persistence is a synchronous write of the whole JSON blob —
-   * signal-store mutations fire it per stanza, so writes are throttled to
-   * one per interval. Intermediate mutations coalesce into the next flush.
+   * creds persistence serializes/writes a large JSON blob — signal-store
+   * mutations fire it per stanza, so writes are throttled to one per
+   * interval. Intermediate mutations coalesce into the next flush. The
+   * interval is deliberately multi-second: even incremental serialization +
+   * a 20MB write is too expensive to run sub-second, and graceful shutdown
+   * always flushes the final state synchronously.
    */
-  private static readonly CREDS_SAVE_INTERVAL_MS = 750;
+  private static readonly CREDS_SAVE_INTERVAL_MS = Number(
+    process.env.ENGINE_CREDS_SAVE_INTERVAL_MS || 10_000,
+  );
   private credsSaveTimer: NodeJS.Timeout | null = null;
 
   private saveCreds(): void {
@@ -5619,6 +5755,7 @@ export class WaClient extends EventEmitter {
     this.transport = null;
     this.noise = null;
     this.flushSaveCreds();
+    this.flushRetryRequestCounters();
 
     const statusCode = (error as { statusCode?: number })?.statusCode;
     const shouldReconnect =
