@@ -443,7 +443,7 @@ class MetaTestConnectionManager
                 }
 
                 try {
-                    $this->syncPhoneNumbers($connection, $waba);
+                    $this->syncPhoneNumbers($connection, $waba, $phoneNumberId);
                 } catch (Exception $e) {
                     Log::warning("MetaTestConnectionManager: phone number sync failed for WABA {$wabaData['id']}: {$e->getMessage()}");
                 }
@@ -478,7 +478,7 @@ class MetaTestConnectionManager
         );
     }
 
-    protected function syncPhoneNumbers(MetaTestConnection $connection, MetaTestWaba $waba): void
+    protected function syncPhoneNumbers(MetaTestConnection $connection, MetaTestWaba $waba, ?string $preferredPhoneNumberId = null): void
     {
         $response = $this->client->request(
             'GET',
@@ -491,7 +491,34 @@ class MetaTestConnectionManager
 
         $numbers = $response['data'] ?? [];
 
+        if ($preferredPhoneNumberId) {
+            usort($numbers, fn ($a, $b) => (($b['id'] ?? null) === $preferredPhoneNumberId ? 1 : 0) <=> (($a['id'] ?? null) === $preferredPhoneNumberId ? 1 : 0));
+        }
+
+        $subscriptions = app(\App\Services\SubscriptionService::class);
+        $user = $connection->user;
+
         foreach ($numbers as $phone) {
+            $existing = MetaTestPhoneNumber::where('user_id', $connection->user_id)
+                ->where('meta_phone_number_id', (string) $phone['id'])
+                ->first();
+
+            if (!$existing && $user) {
+                $currentCount = MetaTestPhoneNumber::where('user_id', $connection->user_id)->count();
+                $limit = $subscriptions->metaNumberLimit($user);
+
+                if ($currentCount >= $limit) {
+                    Log::info('meta phone_number_skipped_plan_limit', [
+                        'user_id' => $connection->user_id,
+                        'waba_id' => $waba->meta_waba_id,
+                        'phone_number_id' => $phone['id'] ?? null,
+                        'current_numbers' => $currentCount,
+                        'meta_numbers_limit' => $limit,
+                    ]);
+                    continue;
+                }
+            }
+
             MetaTestPhoneNumber::updateOrCreate(
                 [
                     'user_id' => $connection->user_id,

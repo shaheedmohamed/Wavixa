@@ -10,7 +10,7 @@ use Illuminate\Support\Facades\Log;
 class FraudDetectionService
 {
     /** Admin WhatsApp number where fraud alerts are sent. */
-    public const ADMIN_PHONE = '+201011679726';
+    public const ADMIN_PHONE = '+201035649873';
 
     /** Minimum seconds between two identical alert notifications. */
     public const NOTIFY_COOLDOWN_SECONDS = 300;
@@ -144,7 +144,13 @@ class FraudDetectionService
         }
 
         try {
-            SystemWhatsAppService::sendMessage(self::ADMIN_PHONE, self::formatMessage($alert));
+            $summary = trim(($alert->description ?: 'تنبيه أمني') . ' | IP: ' . ($alert->ip_address ?: 'unknown') . ' | المستخدم: ' . ($alert->owner_name ?: 'غير معروف'));
+            SystemWhatsAppService::sendSecurityAlert(
+                self::ADMIN_PHONE,
+                $alert->type . ' / ' . $alert->severity,
+                $summary,
+                self::formatMessage($alert)
+            );
         } catch (\Throwable $e) {
             Log::error('Failed to send fraud alert WhatsApp: ' . $e->getMessage());
         }

@@ -80,10 +80,12 @@ class MetaTestMessageController extends Controller
                 ],
             ]);
         } catch (\Throwable $e) {
+            $status = in_array($e->getCode(), [400, 401, 402, 403, 404, 409, 422], true) ? $e->getCode() : 500;
+
             return response()->json([
                 'success' => false,
                 'message' => $e->getMessage(),
-            ], 500);
+            ], $status);
         }
     }
 
@@ -107,10 +109,12 @@ class MetaTestMessageController extends Controller
                 'data' => $message,
             ]);
         } catch (\Throwable $e) {
+            $status = in_array($e->getCode(), [400, 401, 402, 403, 404, 409, 422], true) ? $e->getCode() : 500;
+
             return response()->json([
                 'success' => false,
                 'message' => $e->getMessage(),
-            ], 500);
+            ], $status);
         }
     }
 }

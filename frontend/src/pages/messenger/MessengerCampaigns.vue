@@ -6,11 +6,13 @@
           <h2 class="text-2xl font-bold text-gray-900 tracking-tight">{{ t('messenger_page.campaigns') }}</h2>
           <p class="text-gray-500 text-sm">حملات Messenger محدودة بالسياسة: يمكن الإرسال فقط ضمن نافذة الرسائل المفتوحة (24 ساعة).</p>
         </div>
-        <router-link to="/messenger/campaigns/new" class="flex items-center gap-2 px-5 py-2.5 bg-[#0084FF] hover:bg-[#0073E6] text-white text-sm font-bold rounded-2xl transition-all shadow-md active:scale-95">
+        <router-link v-if="hasPlatformAccess" to="/messenger/campaigns/new" class="flex items-center gap-2 px-5 py-2.5 bg-[#0084FF] hover:bg-[#0073E6] text-white text-sm font-bold rounded-2xl transition-all shadow-md active:scale-95">
           <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4" /></svg>
           <span>إنشاء حملة</span>
         </router-link>
       </div>
+
+      <SubscriptionLockCard v-if="accessLoaded && !hasPlatformAccess" />
 
       <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
         <div class="bg-white p-4 rounded-2xl border border-gray-100 shadow-sm"><p class="text-[10px] font-bold text-gray-400 uppercase tracking-wider mb-1">إجمالي الحملات</p><p class="text-xl font-black text-gray-900 leading-none">{{ stats.total }}</p></div>
@@ -52,16 +54,19 @@
 <script>
 import { ref, onMounted } from 'vue';
 import DashboardLayout from '@/layouts/DashboardLayout.vue';
+import SubscriptionLockCard from '@/components/SubscriptionLockCard.vue';
+import { usePlatformAccess } from '@/composables/usePlatformAccess';
 import api from '@/services/api';
 import { t } from '@/i18n';
 
 export default {
   name: 'MessengerCampaigns',
-  components: { DashboardLayout },
+  components: { DashboardLayout, SubscriptionLockCard },
   setup() {
     const campaigns = ref([]);
     const stats = ref({ total: 0, active: 0, successful: 0, excluded: 0 });
     const loading = ref(true);
+    const { hasPlatformAccess, loaded: accessLoaded, loadPlatformAccess } = usePlatformAccess();
 
     const load = async () => {
       try {
@@ -89,9 +94,9 @@ export default {
 
     const formatDate = (d) => d ? new Date(d).toLocaleDateString('ar-EG') : '-';
 
-    onMounted(load);
+    onMounted(() => { loadPlatformAccess(); load(); });
 
-    return { campaigns, stats, loading, statusClass, formatDate, t };
+    return { campaigns, stats, loading, hasPlatformAccess, accessLoaded, statusClass, formatDate, t };
   },
 };
 </script>

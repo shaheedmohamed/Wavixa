@@ -10,7 +10,7 @@
           </div>
           <p class="text-gray-500 text-sm">ربط رقم حسابك في Telegram عبر رمز الـ QR مثل WhatsApp Web وإدارته بالكامل.</p>
         </div>
-        <div v-if="telegramStatus !== 'connected'" class="flex items-center gap-3">
+        <div v-if="telegramEnabled && telegramStatus !== 'connected'" class="flex items-center gap-3">
           <router-link
             to="/telegram/connect"
             class="flex items-center gap-2 px-5 py-2.5 bg-[#229ED9] hover:bg-[#1c8ec4] text-white text-sm font-bold rounded-2xl transition-all shadow-md active:scale-95"
@@ -20,6 +20,8 @@
           </router-link>
         </div>
       </div>
+
+      <SubscriptionLockCard v-if="accessLoaded && !telegramEnabled" requires-business />
 
       <!-- Quick Stats -->
       <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
@@ -90,7 +92,7 @@
               </div>
             </div>
             
-            <div class="flex items-center gap-3">
+            <div v-if="telegramEnabled" class="flex items-center gap-3">
               <router-link
                 to="/telegram/send-message"
                 class="px-4 py-2.5 bg-[#229ED9] hover:bg-[#1c8ec4] text-white text-xs font-bold rounded-xl transition-all shadow-xs"
@@ -143,7 +145,7 @@
             اربط رقمك وحسابك في Telegram عبر مسح رمز الـ QR خلال ثوانٍ من تطبيق Telegram على هاتفك، دون الحاجة لإنشاء أو إعداد بوتات.
           </p>
         </div>
-        <div>
+        <div v-if="telegramEnabled">
           <router-link
             to="/telegram/connect"
             class="inline-flex items-center gap-2 px-8 py-3.5 bg-[#229ED9] hover:bg-[#1c8ec4] text-white text-sm font-black rounded-2xl transition-all shadow-lg shadow-sky-100 active:scale-95"
@@ -161,11 +163,14 @@
 import { ref, onMounted, onUnmounted } from 'vue';
 import DashboardLayout from '@/layouts/DashboardLayout.vue';
 import api from '@/services/api';
+import SubscriptionLockCard from '@/components/SubscriptionLockCard.vue';
+import { usePlatformAccess } from '@/composables/usePlatformAccess';
 
 export default {
   name: 'TelegramDevices',
-  components: { DashboardLayout },
+  components: { DashboardLayout, SubscriptionLockCard },
   setup() {
+    const { telegramEnabled, loaded: accessLoaded, loadPlatformAccess } = usePlatformAccess();
     const telegramStatus = ref('disconnected');
     const phoneNumber = ref('');
     const accountName = ref('');
@@ -222,6 +227,7 @@ export default {
     };
 
     onMounted(() => {
+      loadPlatformAccess();
       loadStatus();
       pollTimer = setInterval(loadStatus, 15000);
     });
@@ -231,6 +237,8 @@ export default {
     });
 
     return {
+      telegramEnabled,
+      accessLoaded,
       telegramStatus,
       phoneNumber,
       accountName,

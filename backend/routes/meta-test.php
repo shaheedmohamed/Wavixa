@@ -37,11 +37,12 @@ Route::middleware(['api', 'meta-test'])
     });
 
 // Authenticated Meta Test API routes
-Route::middleware(['meta-test', 'auth:sanctum'])
+Route::middleware(['meta-test', 'auth:sanctum', 'platform-access'])
     ->prefix('meta-test')
     ->group(function () {
         // Dashboard & setup
         Route::get('/dashboard', [MetaTestDashboardController::class, 'index']);
+        Route::get('/dashboard-overview', [MetaTestDashboardController::class, 'overview']);
         Route::get('/setup', [MetaTestSetupController::class, 'index']);
         Route::get('/status', [MetaTestStatusController::class, 'index']);
         Route::get('/report', [MetaTestReportController::class, 'index']);

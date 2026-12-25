@@ -265,7 +265,7 @@
           </div>
           <p class="text-[10px] text-emerald-600 font-bold flex items-center gap-1.5">
             <svg class="w-3.5 h-3.5 shrink-0" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clip-rule="evenodd" /></svg>
-            {{ isRTL ? 'إرسال ذكي وآمن — نوثق رقمك بربط Meta الرسمي ليصبح واتساب ضد الحظر بنسبة 100% مع ضمان وصول حملاتك.' : 'Smart & safe delivery — your number is officially Meta verified for 100% anti-ban WhatsApp campaign delivery.' }}
+            {{ isRTL ? 'إرسال ذكي وآمن — اربط رقمك عبر Meta Cloud API الرسمية لتشغيل حملات WhatsApp موثوقة ومتوافقة.' : 'Smart & safe delivery — connect your number through official Meta Cloud API for reliable, policy-aligned WhatsApp campaigns.' }}
           </p>
         </div>
 

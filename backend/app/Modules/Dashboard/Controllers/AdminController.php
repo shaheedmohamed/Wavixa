@@ -317,10 +317,6 @@ class AdminController extends Controller
                 $user->last_os = $latestLogin->os ?? $user->last_os;
             }
 
-            $user->messages_balance = $user->activeSubscription?->messages_remaining
-                ?? $user->messages_balance
-                ?? 0;
-
             // Additional stats
             $stats = [
                 'total_messages_sent' => WhatsAppMessage::where('user_id', $id)->whereIn('status', ['sent', 'delivered', 'read'])->count(),
@@ -1139,8 +1135,8 @@ class AdminController extends Controller
 
             $validated = $request->validate([
                 'status' => 'sometimes|string|in:active,cancelled,expired,pending,suspended',
-                'messages_limit' => 'sometimes|integer|min:0',
-                'messages_remaining' => 'sometimes|integer|min:0',
+                'meta_numbers_limit' => 'sometimes|integer|min:1|max:100',
+                'telegram_enabled' => 'sometimes|boolean',
                 'ends_at' => 'sometimes|nullable|date',
             ]);
 
@@ -1830,21 +1826,51 @@ class AdminController extends Controller
 
             $user = User::findOrFail($id);
             $plan = Plan::findOrFail($validated['plan_id']);
+            $status = $validated['status'] ?? 'active';
 
-            $subscription = $user->subscriptions()->latest()->first() ?? new Subscription();
-            $subscription->fill([
-                'user_id' => $user->id,
-                'plan_id' => $plan->id,
-                'status' => $validated['status'] ?? 'active',
-                'messages_limit' => $validated['messages_limit'] ?? $plan->messages_limit,
-                'messages_remaining' => $validated['messages_limit'] ?? $plan->messages_limit,
-                'messages_used' => 0,
-                'starts_at' => now(),
-                'ends_at' => $validated['ends_at'] ?? now()->addMonth(),
-            ]);
-            $subscription->save();
+            $subscription = DB::transaction(function () use ($user, $plan, $validated, $status) {
+                // Expire only paid entitlements. The free registration subscription
+                // is the permanent fallback and must never be overwritten by an
+                // admin plan change.
+                $paidSubscriptions = Subscription::forUser($user->id)
+                    ->active()
+                    ->whereHas('plan', fn ($query) => $query->where('is_free', false))
+                    ->get();
 
-            $user->update(['subscription_plan' => $plan->name, 'subscription_status' => $subscription->status]);
+                foreach ($paidSubscriptions as $paidSubscription) {
+                    $paidSubscription->update([
+                        'status' => Subscription::STATUS_EXPIRED,
+                        'ends_at' => now(),
+                    ]);
+                }
+
+                if ($plan->is_free) {
+                    return app(\App\Services\SubscriptionService::class)->getOrCreateActiveSubscription($user);
+                }
+
+                $endsAt = $validated['ends_at'] ?? match ($plan->interval) {
+                    Plan::INTERVAL_YEAR => now()->addYear(),
+                    Plan::INTERVAL_MONTH => now()->addMonth(),
+                    default => null,
+                };
+
+                return Subscription::create([
+                    'user_id' => $user->id,
+                    'plan_id' => $plan->id,
+                    'status' => $status,
+                    'messages_limit' => 0,
+                    'messages_remaining' => 0,
+                    'messages_used' => 0,
+                    'meta_numbers_limit' => $plan->meta_numbers_limit,
+                    'telegram_enabled' => $plan->telegram_enabled,
+                    'starts_at' => now(),
+                    'ends_at' => $endsAt,
+                    'renews_at' => $endsAt,
+                    'payment_method' => 'admin',
+                ]);
+            });
+
+            $user->update(['subscription_plan' => $plan->slug, 'subscription_status' => $subscription->status]);
 
             ActivityLogger::log('user_plan_changed', 'subscription', $subscription->id, $user->id, 'Plan changed to ' . $plan->name, $validated);
 

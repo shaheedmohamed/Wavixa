@@ -3,6 +3,7 @@
     <div class="flex items-center justify-between mb-4">
       <h2 class="text-2xl font-bold text-gray-900 tracking-tight">{{ t('meta.campaigns.title') }}</h2>
       <router-link
+        v-if="hasPlatformAccess"
         to="/meta/campaigns/new"
         class="px-3 py-2 bg-indigo-600 text-white text-sm font-bold rounded-xl hover:bg-indigo-700"
       >
@@ -59,17 +60,17 @@
             <td class="px-3 py-2"><span :class="statusClass(c.status)">{{ c.status }}</span></td>
             <td class="px-3 py-2 space-x-2 whitespace-nowrap">
               <button
-                v-if="['draft', 'paused'].includes(c.status)"
+                v-if="hasPlatformAccess && ['draft', 'paused'].includes(c.status)"
                 @click="launch(c)"
                 class="text-green-600 hover:underline"
               >{{ t('meta.campaigns.launch') }}</button>
               <button
-                v-if="c.status === 'running'"
+                v-if="hasPlatformAccess && c.status === 'running'"
                 @click="pause(c)"
                 class="text-yellow-600 hover:underline"
               >{{ t('meta.campaigns.pause') }}</button>
               <button
-                v-if="['draft', 'failed', 'completed'].includes(c.status)"
+                v-if="hasPlatformAccess && ['draft', 'failed', 'completed'].includes(c.status)"
                 @click="remove(c)"
                 class="text-red-600 hover:underline"
               >{{ t('meta.campaigns.delete') }}</button>
@@ -86,9 +87,11 @@
 import { ref, onMounted } from 'vue';
 import metaTest from '@/services/metaTest';
 import { t } from '@/i18n';
+import { usePlatformAccess } from '@/composables/usePlatformAccess';
 
 const loading = ref(true);
 const error = ref(null);
+const { hasPlatformAccess, loadPlatformAccess } = usePlatformAccess();
 const campaigns = ref([]);
 const stats = ref(null);
 
@@ -112,6 +115,8 @@ async function load() {
 }
 
 async function launch(c) {
+  if (!hasPlatformAccess.value) return;
+
   try {
     await metaTest.launchCampaign(c.id);
     await load();
@@ -121,6 +126,8 @@ async function launch(c) {
 }
 
 async function pause(c) {
+  if (!hasPlatformAccess.value) return;
+
   try {
     await metaTest.pauseCampaign(c.id);
     await load();
@@ -130,6 +137,8 @@ async function pause(c) {
 }
 
 async function remove(c) {
+  if (!hasPlatformAccess.value) return;
+
   if (!confirm(`${t('meta.campaigns.delete_confirm')} "${c.name}"?`)) return;
   try {
     await metaTest.deleteCampaign(c.id);
@@ -139,5 +148,5 @@ async function remove(c) {
   }
 }
 
-onMounted(load);
+onMounted(() => { loadPlatformAccess(); load(); });
 </script>

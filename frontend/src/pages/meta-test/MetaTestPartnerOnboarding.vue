@@ -6,11 +6,11 @@
       <div class="flex items-start justify-between gap-4 flex-wrap">
         <div>
           <h3 class="text-base font-black text-gray-900 flex items-center gap-2 flex-wrap">
-            {{ isRTL ? 'منصة الشركاء — ربط أرقام عملائك على Meta الرسمي' : 'Partner Platform — onboard client numbers to official Meta' }}
+            {{ isRTL ? 'ربط أرقام العملاء على Meta الرسمي' : 'Client number onboarding on official Meta' }}
             <span class="px-2 py-0.5 rounded-full bg-emerald-600 text-white text-[9px] font-black">Official ✓</span>
             <a href="/partner-api-docs" target="_blank"
               class="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-black transition-all">
-              📖 {{ isRTL ? 'توثيق API الشركاء' : 'Partner API Docs' }} ↗
+              📖 {{ isRTL ? 'توثيق API ربط العملاء' : 'Client Onboarding API Docs' }} ↗
             </a>
           </h3>
           <p class="text-xs text-gray-500 font-bold mt-1 leading-relaxed">
@@ -45,7 +45,7 @@
           <input v-model.number="form.limit" type="number" min="1" max="500" required
             class="w-full bg-gray-50 border border-gray-100 rounded-xl px-4 py-2.5 text-sm font-bold focus:bg-white focus:border-emerald-300 outline-none transition-all" />
         </div>
-        <button type="submit" :disabled="creating"
+        <button type="submit" :disabled="!hasPlatformAccess || creating"
           class="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-black transition-all disabled:opacity-50">
           {{ creating ? '…' : (isRTL ? 'إنشاء المفتاح' : 'Create key') }}
         </button>
@@ -102,6 +102,7 @@
                   🔒 {{ isRTL ? clientsOf(k.id) + ' عميل' : clientsOf(k.id) + ' clients' }}
                 </span>
                 <button v-else @click="askDelete(k)"
+                  :disabled="!hasPlatformAccess"
                   :class="['px-2.5 py-1 rounded-lg text-[10px] font-black transition-all',
                     confirmDeleteId === k.id ? 'bg-red-600 text-white' : 'bg-red-50 text-red-500 hover:bg-red-100']">
                   {{ confirmDeleteId === k.id ? (isRTL ? 'تأكيد المسح؟' : 'Confirm?') : (isRTL ? 'مسح' : 'Delete') }}
@@ -118,7 +119,7 @@
       <div class="flex items-center justify-between mb-3 gap-2 flex-wrap">
         <h4 class="text-sm font-black text-gray-900">{{ isRTL ? 'جلسات ربط العملاء' : 'Client onboarding sessions' }} <span class="text-gray-400">({{ sessions.length }})</span></h4>
         <div class="flex items-center gap-2">
-          <button @click="syncSpends" :disabled="syncing"
+          <button @click="syncSpends" :disabled="!hasPlatformAccess || syncing"
             class="px-3 py-1 rounded-lg bg-emerald-50 text-emerald-700 text-[10px] font-black hover:bg-emerald-100 disabled:opacity-50">
             {{ syncing ? '…' : (isRTL ? 'تحديث الصرف من Meta' : 'Sync spend from Meta') }}
           </button>
@@ -157,7 +158,7 @@
       <h4 class="text-sm font-black text-gray-900 mb-2">{{ isRTL ? 'الربط للمطورين — 3 استدعاءات' : 'Developer quick-start — 3 calls' }}</h4>
       <pre dir="ltr" class="bg-gray-900 text-emerald-300 rounded-xl p-4 text-[11px] leading-relaxed overflow-x-auto">{{ docsSnippet }}</pre>
       <p class="mt-2 text-[10px] font-bold text-gray-400">
-        {{ isRTL ? 'توثيق الشركاء الكامل (شاركه مع مطورينهم):' : 'Full partner docs (share with their developers):' }}
+        {{ isRTL ? 'التوثيق الكامل لربط العملاء (شاركه مع مطوريهم):' : 'Full client-onboarding docs (share with their developers):' }}
         <a href="/partner-api-docs" target="_blank" class="text-emerald-700 font-black">wavixa.net/partner-api-docs</a>
         · {{ isRTL ? 'وتوثيق الإرسال العام في' : 'general sending docs at' }} <a href="/api-docs" class="text-indigo-600 font-black">/api-docs</a>
       </p>
@@ -169,7 +170,9 @@
 import { ref, computed, onMounted } from 'vue';
 import api from '@/services/api';
 import { isRTL } from '@/i18n';
+import { usePlatformAccess } from '@/composables/usePlatformAccess';
 
+const { hasPlatformAccess, loadPlatformAccess } = usePlatformAccess();
 const loading = ref(false);
 const syncing = ref(false);
 const creating = ref(false);
@@ -212,7 +215,7 @@ curl ${base.value}/public/meta/onboarding-sessions/{id} \\
 # then send on the client's number right away:
 curl -X POST ${base.value}/public/meta/send-template \\
   -H "X-API-Key: wav_YOUR_KEY" -H "Content-Type: application/json" \\
-  -d '{"to":"20…","template":"hello_world","phone_number_id":"<client phone>"}'`);
+  -d '{"to":"20…","template":"your_approved_template","phone_number_id":"<client phone>"}'`);
 
 const statusClass = (s) => ({
   pending: 'bg-amber-50 text-amber-700',
@@ -252,6 +255,7 @@ const confirmDeleteId = ref(null);
 let confirmTimer = null;
 
 async function askDelete(k) {
+  if (!hasPlatformAccess.value) return;
   if (confirmDeleteId.value === k.id) {
     confirmDeleteId.value = null;
     try {
@@ -268,6 +272,7 @@ async function askDelete(k) {
 }
 
 async function syncSpends() {
+  if (!hasPlatformAccess.value) return;
   syncing.value = true;
   try {
     await api.post('/meta-test/partner-onboarding/sync-spends');
@@ -278,6 +283,7 @@ async function syncSpends() {
 }
 
 async function createKey() {
+  if (!hasPlatformAccess.value) return;
   creating.value = true;
   formError.value = null;
   try {
@@ -322,5 +328,5 @@ async function copy(text, id) {
   }
 }
 
-onMounted(loadAll);
+onMounted(() => { loadPlatformAccess(); loadAll(); });
 </script>

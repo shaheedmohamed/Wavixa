@@ -1,6 +1,8 @@
 <template>
   <DashboardLayout>
-    <div class="h-[calc(100vh-120px)] flex flex-col md:flex-row gap-6 animate-in fade-in duration-500">
+    <div class="space-y-4 animate-in fade-in duration-500">
+      <SubscriptionLockCard v-if="accessLoaded && !hasPlatformAccess" />
+      <div class="h-[calc(100vh-120px)] flex flex-col md:flex-row gap-6">
       <!-- Conversations List -->
       <div class="w-full md:w-80 bg-white rounded-3xl border border-gray-100 shadow-sm overflow-hidden flex flex-col" :class="selected ? 'hidden md:flex' : 'flex'">
         <div class="p-4 border-b border-gray-50">
@@ -38,7 +40,7 @@
           </div>
           <button
             @click="toggleAi"
-            :disabled="isTogglingAi"
+            :disabled="!hasPlatformAccess || isTogglingAi"
             class="px-3 py-1.5 text-xs font-black rounded-lg border transition-all"
             :class="selected.ai_disabled ? 'bg-amber-50 text-amber-600 border-amber-100' : 'bg-emerald-50 text-emerald-600 border-emerald-100'"
           >
@@ -63,12 +65,13 @@
 
         <div v-if="selected" class="p-4 border-t border-gray-50">
           <form @submit.prevent="sendMessage" class="flex gap-3">
-            <input v-model="newMessage" type="text" :disabled="sending" placeholder="اكتب رسالتك..." class="flex-1 bg-gray-50 border border-gray-100 rounded-2xl px-4 py-3 text-xs font-bold text-gray-900 outline-none focus:border-[#0084FF]" />
-            <button type="submit" :disabled="!newMessage || sending" class="px-5 py-3 bg-[#0084FF] hover:bg-[#0073E6] disabled:opacity-50 text-white text-xs font-black rounded-2xl transition-all">
+            <input v-model="newMessage" type="text" :disabled="!hasPlatformAccess || sending" placeholder="اكتب رسالتك..." class="flex-1 bg-gray-50 border border-gray-100 rounded-2xl px-4 py-3 text-xs font-bold text-gray-900 outline-none focus:border-[#0084FF]" />
+            <button type="submit" :disabled="!hasPlatformAccess || !newMessage || sending" class="px-5 py-3 bg-[#0084FF] hover:bg-[#0073E6] disabled:opacity-50 text-white text-xs font-black rounded-2xl transition-all">
               {{ sending ? '...' : 'إرسال' }}
             </button>
           </form>
         </div>
+      </div>
       </div>
     </div>
   </DashboardLayout>
@@ -77,12 +80,14 @@
 <script>
 import { ref, nextTick } from 'vue';
 import DashboardLayout from '@/layouts/DashboardLayout.vue';
+import SubscriptionLockCard from '@/components/SubscriptionLockCard.vue';
+import { usePlatformAccess } from '@/composables/usePlatformAccess';
 import api from '@/services/api';
 import { t } from '@/i18n';
 
 export default {
   name: 'MessengerInbox',
-  components: { DashboardLayout },
+  components: { DashboardLayout, SubscriptionLockCard },
   setup() {
     const conversations = ref([]);
     const loadingConversations = ref(true);
@@ -95,6 +100,7 @@ export default {
     const searchTimeout = ref(null);
     const isTogglingAi = ref(false);
     const messagesContainer = ref(null);
+    const { hasPlatformAccess, loaded: accessLoaded, loadPlatformAccess } = usePlatformAccess();
 
     const loadConversations = async () => {
       try {
@@ -126,6 +132,7 @@ export default {
     };
 
     const sendMessage = async () => {
+      if (!hasPlatformAccess.value) return;
       if (!newMessage.value || !selected.value) return;
       try {
         sending.value = true;
@@ -144,6 +151,7 @@ export default {
     };
 
     const toggleAi = async () => {
+      if (!hasPlatformAccess.value) return;
       try {
         isTogglingAi.value = true;
         const res = await api.post(`/messenger/conversations/${selected.value.id}/toggle-ai`);
@@ -169,9 +177,10 @@ export default {
     const formatDate = (d) => d ? new Date(d).toLocaleDateString('ar-EG') : '-';
     const formatTime = (d) => d ? new Date(d).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' }) : '-';
 
+    loadPlatformAccess();
     loadConversations();
 
-    return { conversations, loadingConversations, selected, messages, loadingMessages, newMessage, sending, search, isTogglingAi, messagesContainer, selectConversation, sendMessage, toggleAi, debounceSearch, formatDate, formatTime, t };
+    return { conversations, loadingConversations, selected, messages, loadingMessages, newMessage, sending, search, isTogglingAi, messagesContainer, hasPlatformAccess, accessLoaded, selectConversation, sendMessage, toggleAi, debounceSearch, formatDate, formatTime, t };
   },
 };
 </script>

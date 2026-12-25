@@ -5,6 +5,13 @@
     <div v-if="!connected" class="space-y-4">
       <p class="text-sm text-gray-600">{{ t('meta.connect.desc') }}</p>
 
+      <div v-if="accessLoaded && atMetaNumberLimit" class="rounded-2xl border border-sky-200 bg-sky-50 px-4 py-3 text-xs sm:text-sm text-sky-900 font-bold">
+        {{ isRTL
+          ? `وصلت إلى حد أرقام Meta في خطتك الحالية (${metaNumberLimit}). يمكنك إعادة تخويل الرقم الحالي، لكن إضافة رقم جديد تتطلب ترقية الباقة.`
+          : `You reached your current Meta number limit (${metaNumberLimit}). You can re-authorize your existing number, but adding another number requires an upgrade.` }}
+        <router-link to="/subscription" class="underline font-black">{{ isRTL ? 'عرض الباقات' : 'View plans' }}</router-link>
+      </div>
+
       <button
         @click="startConnect"
         :disabled="connecting || exchanging"
@@ -63,7 +70,7 @@
           </div>
           <button
             @click="sendTest"
-            :disabled="sendingTest || !testForm.phone_number_id || !testForm.to || !testForm.message"
+            :disabled="!hasPlatformAccess || sendingTest || !testForm.phone_number_id || !testForm.to || !testForm.message"
             class="px-4 py-2 text-sm font-medium rounded-xl text-white bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50"
           >
             {{ sendingTest ? t('meta.common.sending') : t('meta.connect.test_send') }}
@@ -178,7 +185,7 @@
         />
         <button
           @click="createApiKey"
-          :disabled="creatingKey || !keyForm.name"
+          :disabled="!hasPlatformAccess || creatingKey || !keyForm.name"
           class="px-4 py-2 text-sm font-medium rounded-xl text-white bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50"
         >
           {{ creatingKey ? t('meta.connect.api_keys_creating') : t('meta.connect.api_keys_create') }}
@@ -211,8 +218,8 @@
             {{ k.meta_phone_number ? k.meta_phone_number.phone_number : t('meta.connect.api_keys_any_number') }}
           </span>
           <span class="text-[10px] font-bold text-gray-400 shrink-0">{{ k.requests_count }} {{ t('meta.connect.api_keys_col_requests') }}</span>
-          <button @click="toggleApiKey(k)" class="text-[10px] font-bold text-amber-600 hover:text-amber-700 shrink-0">{{ k.is_active ? t('meta.connect.api_keys_revoke') : t('meta.connect.api_keys_enable') }}</button>
-          <button @click="deleteApiKey(k)" class="text-[10px] font-bold text-red-500 hover:text-red-600 shrink-0">✕</button>
+          <button v-if="hasPlatformAccess" @click="toggleApiKey(k)" class="text-[10px] font-bold text-amber-600 hover:text-amber-700 shrink-0">{{ k.is_active ? t('meta.connect.api_keys_revoke') : t('meta.connect.api_keys_enable') }}</button>
+          <button v-if="hasPlatformAccess" @click="deleteApiKey(k)" class="text-[10px] font-bold text-red-500 hover:text-red-600 shrink-0">✕</button>
         </div>
         <p v-if="!apiKeys.length" class="text-xs text-gray-400 font-bold text-center py-4">{{ t('meta.connect.api_keys_none') }}</p>
       </div>
@@ -233,9 +240,11 @@ import { useRoute } from 'vue-router';
 import metaTest from '@/services/metaTest';
 import api from '@/services/api';
 import { openMetaEmbeddedSignup } from '@/services/metaEmbeddedSignup';
-import { t } from '@/i18n';
+import { t, isRTL } from '@/i18n';
+import { usePlatformAccess } from '@/composables/usePlatformAccess';
 
 const route = useRoute();
+const { hasPlatformAccess, metaNumberLimit, isAdmin, loaded: accessLoaded, loadPlatformAccess } = usePlatformAccess();
 const loading = ref(true);
 const connecting = ref(false);
 const exchanging = ref(false);
@@ -266,6 +275,8 @@ async function loadApiKeys() {
 }
 
 async function createApiKey() {
+  if (!hasPlatformAccess.value) return;
+
   creatingKey.value = true;
   newKeyValue.value = '';
   newKeySecret.value = '';
@@ -288,6 +299,8 @@ async function createApiKey() {
 }
 
 async function toggleApiKey(k) {
+  if (!hasPlatformAccess.value) return;
+
   try {
     await api.put(`/api-keys/${k.id}`, { is_active: !k.is_active });
     await loadApiKeys();
@@ -297,6 +310,7 @@ async function toggleApiKey(k) {
 }
 
 async function deleteApiKey(k) {
+  if (!hasPlatformAccess.value) return;
   if (!confirm(t('meta.connect.api_keys_delete_confirm'))) return;
   try {
     await api.delete(`/api-keys/${k.id}`);
@@ -316,6 +330,10 @@ const isCoexistence = computed(() =>
   connection.value?.onboarding_type === 'business_app_onboarding'
 );
 
+const atMetaNumberLimit = computed(() =>
+  !isAdmin.value && phoneNumbers.value.length >= Number(metaNumberLimit.value || 1)
+);
+
 const statusMessage = computed(() => {
   const status = route.query.status;
   if (!status) return '—';
@@ -326,7 +344,7 @@ const statusMessage = computed(() => {
 });
 
 onMounted(async () => {
-  await Promise.all([loadConnectData(), loadEmbeddedConfig(), refreshConnection()]);
+  await Promise.all([loadPlatformAccess(), loadConnectData(), loadEmbeddedConfig(), refreshConnection()]);
   loadApiKeys();
   loading.value = false;
 });
@@ -452,6 +470,8 @@ async function startEmbeddedSignup() {
 }
 
 async function sendTest() {
+  if (!hasPlatformAccess.value) return;
+
   sendingTest.value = true;
   testResult.value = null;
   try {

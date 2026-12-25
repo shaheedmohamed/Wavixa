@@ -657,10 +657,7 @@ export default {
     const connectedSessions = computed(() => sessions.value.filter((s) => s.status === 'connected'));
     const selectedSession = computed(() => sessions.value.find((s) => s.id === form.session_id) || null);
 
-    const qualifies = computed(() => {
-      const slug = subscription.value?.plan?.slug || auth.getUser()?.subscription_plan || '';
-      return ['business', 'business-yearly', 'partners', 'partners-yearly'].includes(slug);
-    });
+    const qualifies = computed(() => auth.getUser()?.is_admin === true);
 
     const defaultExample = `أهلاً بك 👋\nشكراُ لتواصلك معنا.\nوصلتنا رسالتك وسنقوم بالرد عليك في أقرب وقت.`;
 
@@ -670,9 +667,9 @@ export default {
 
     const applyTemplate = (type) => {
       if (type === 'support') {
-        form.ai_system_prompt = `أنت موظف خدمة عملاء في منصة Wavixa. مهمتك مساعدة العملاء عبر WhatsApp بإجابات واضحة ومختصرة وودودة.\n- رد دائمًا بنفس لغة العميل.\n- إذا سأل عن الأسعار، اذكر الباقات: Starter، Pro، Business، Partners.\n- إذا تعذر عليك الإجابة، أخبر العميل أنه سيتم تحويله للدعم الفني.`;
+        form.ai_system_prompt = `أنت موظف خدمة عملاء في منصة Wavixa. مهمتك مساعدة العملاء عبر WhatsApp بإجابات واضحة ومختصرة وودودة.\n- رد دائمًا بنفس لغة العميل.\n- إذا سأل عن الأسعار، اذكر الباقات: Meta Basic، Meta Growth، Meta Business.\n- إذا تعذر عليك الإجابة، أخبر العميل أنه سيتم تحويله للدعم الفني.`;
         if (!form.ai_business_info.trim()) {
-          form.ai_business_info = `Wavixa هي منصة لخدمات WhatsApp API وأتمتة الرسائل.\nالباقات المتاحة: Starter و Pro و Business و Partners.\nللتواصل والدعم الفني المباشر متاح عبر لوحة التحكم.`;
+          form.ai_business_info = `Wavixa هي منصة لخدمات WhatsApp API وأتمتة الرسائل.\nالباقات المتاحة: Meta Basic و Meta Growth و Meta Business.\nللتواصل والدعم الفني المباشر متاح عبر لوحة التحكم.`;
         }
       } else if (type === 'sales') {
         form.ai_system_prompt = `أنت مسؤول المبيعات وخدمة العملاء. رحب بالعميل بحرارة، واعرض خدماتنا أو منتجاتنا بإيجاز، وشجعه على الشراء أو الاشتراك.`;
@@ -915,7 +912,7 @@ export default {
     const formatPhone = (phone) => {
       if (!phone) return '—';
       const digits = phone.replace(/\D/g, '');
-      // Egyptian mobile stored with country code, e.g. 201011679726 -> 01011679726
+      // Egyptian mobile stored with country code, e.g. 201035649873 -> 01035649873
       if (/^20\d{10,11}$/.test(digits)) {
         return '0' + digits.slice(2);
       }

@@ -37,8 +37,8 @@
 
       <p class="text-[9px] text-emerald-600 font-bold mt-3 leading-relaxed">
         {{ isRTL
-          ? 'واتساب ضد الحظر بنسبة 100% مع توثيق رسمي عبر Meta لضمان أمان حسابك واستقرار إرسالك.'
-          : '100% Anti-ban WhatsApp with official Meta verification ensuring complete account safety.' }}
+          ? 'استخدم القنوات الرسمية والتزم بسياسات Meta للحفاظ على استقرار حسابك وجودة إرسالك.'
+          : 'Use official channels and follow Meta policies to protect account quality and sending stability.' }}
       </p>
     </div>
   </div>

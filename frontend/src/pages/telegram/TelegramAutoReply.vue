@@ -52,7 +52,8 @@
               <button
                 type="button"
                 @click="toggleEnabled"
-                class="relative inline-flex h-7 w-14 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none"
+                :disabled="!telegramEnabled"
+                class="relative inline-flex disabled:opacity-50 disabled:cursor-not-allowed h-7 w-14 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none"
                 :class="form.is_enabled ? 'bg-[#00C853]' : 'bg-slate-300'"
               >
                 <span
@@ -64,6 +65,8 @@
           </div>
         </div>
       </div>
+
+      <SubscriptionLockCard v-if="accessLoaded && !telegramEnabled" requires-business />
 
       <!-- Session Selector if multiple -->
       <div v-if="sessions.length > 1" class="flex items-center gap-3 bg-white p-4 rounded-2xl border border-gray-100 shadow-2xs">
@@ -281,7 +284,7 @@
               <button
                 type="button"
                 @click="saveSettings"
-                :disabled="isSaving"
+                :disabled="!telegramEnabled || isSaving"
                 class="px-8 py-3 bg-[#229ED9] hover:bg-[#1c8ec4] text-white text-xs font-black rounded-xl transition-all shadow-md active:scale-95 flex items-center gap-2"
               >
                 <svg v-if="isSaving" class="w-4 h-4 animate-spin" fill="none" viewBox="0 0 24 24">
@@ -315,7 +318,7 @@
               <button
                 type="button"
                 @click="runAiTest"
-                :disabled="isTesting || !testMessage"
+                :disabled="!telegramEnabled || isTesting || !testMessage"
                 class="w-full py-2 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-bold rounded-xl border border-indigo-200/60 transition-all flex items-center justify-center gap-2"
               >
                 <svg v-if="isTesting" class="w-3.5 h-3.5 animate-spin" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg>
@@ -363,11 +366,14 @@
 import { ref, onMounted } from 'vue';
 import DashboardLayout from '@/layouts/DashboardLayout.vue';
 import api from '@/services/api';
+import SubscriptionLockCard from '@/components/SubscriptionLockCard.vue';
+import { usePlatformAccess } from '@/composables/usePlatformAccess';
 
 export default {
   name: 'TelegramAutoReply',
-  components: { DashboardLayout },
+  components: { DashboardLayout, SubscriptionLockCard },
   setup() {
+    const { telegramEnabled, loaded: accessLoaded, loadPlatformAccess } = usePlatformAccess();
     const sessions = ref([]);
     const selectedSessionId = ref(null);
     const isSaving = ref(false);
@@ -442,6 +448,7 @@ export default {
     };
 
     const toggleEnabled = () => {
+      if (!telegramEnabled.value) return;
       form.value.is_enabled = !form.value.is_enabled;
       saveSettings();
     };
@@ -459,7 +466,7 @@ export default {
     };
 
     const saveSettings = async () => {
-      if (!selectedSessionId.value) return;
+      if (!telegramEnabled.value || !selectedSessionId.value) return;
       try {
         isSaving.value = true;
         saveSuccess.value = false;
@@ -493,7 +500,7 @@ export default {
     };
 
     const runAiTest = async () => {
-      if (!testMessage.value) return;
+      if (!telegramEnabled.value || !testMessage.value) return;
       try {
         isTesting.value = true;
         const res = await api.post('/telegram/auto-reply/test-ai', {
@@ -520,10 +527,13 @@ export default {
     };
 
     onMounted(() => {
+      loadPlatformAccess();
       loadSessions();
     });
 
     return {
+      telegramEnabled,
+      accessLoaded,
       sessions,
       selectedSessionId,
       form,

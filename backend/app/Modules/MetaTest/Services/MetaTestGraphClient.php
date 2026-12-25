@@ -195,7 +195,7 @@ class MetaTestGraphClient
             'user_id' => $this->userId,
             'method' => $method,
             'endpoint' => $url,
-            'request_payload' => $this->mask($payload),
+            'request_payload' => $this->mask($this->maskOtpTemplatePayload($payload)),
             'response_payload' => $this->mask($body),
             'http_status' => $httpStatus,
             'meta_error_code' => $metaErrorCode ? (string) $metaErrorCode : null,
@@ -205,6 +205,33 @@ class MetaTestGraphClient
             'requested_at' => $startedAt,
             'responded_at' => $respondedAt,
         ]);
+    }
+
+    /**
+     * Authentication-template parameters contain live OTP codes. Mask them
+     * before the request payload is written to meta_test_api_logs.
+     */
+    protected function maskOtpTemplatePayload(array $payload): array
+    {
+        $templateName = strtolower((string) data_get($payload, 'template.name', ''));
+        if (!str_contains($templateName, 'otp') && !str_contains($templateName, 'auth')) {
+            return $payload;
+        }
+
+        $components = data_get($payload, 'template.components', []);
+        if (!is_array($components)) {
+            return $payload;
+        }
+
+        foreach ($components as $componentIndex => $component) {
+            foreach (($component['parameters'] ?? []) as $parameterIndex => $parameter) {
+                if (isset($parameter['text'])) {
+                    $payload['template']['components'][$componentIndex]['parameters'][$parameterIndex]['text'] = '******';
+                }
+            }
+        }
+
+        return $payload;
     }
 
     /**

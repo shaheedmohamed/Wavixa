@@ -5,6 +5,7 @@ namespace App\Http\Middleware;
 use App\Models\ApiKey;
 use App\Models\ApiLog;
 use App\Services\FraudDetectionService;
+use App\Services\SubscriptionService;
 use Closure;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
@@ -82,12 +83,47 @@ class VerifyApiKey
             ], 403);
         }
 
-        // Update usage stats
-        $keyRecord->markUsed();
-
         // Attach API key and user to request
         $request->attributes->set('api_key', $keyRecord);
         $request->attributes->set('api_key_user', $keyRecord->user);
+
+        if (!$request->isMethod('GET') && !$request->isMethod('HEAD') && $this->isOfficialPlatformWritePath($request)) {
+            $subscriptions = app(SubscriptionService::class);
+            $keyUser = $keyRecord->user;
+            if (!$keyUser || !$subscriptions->hasPlatformAccess($keyUser)) {
+                $this->logRequest($request, $keyRecord, 403, 0, 0, 0, 'Active subscription required');
+                return response()->json([
+                    'success' => false,
+                    'message' => 'This operation requires an active Wavixa subscription. Please choose a plan to continue.',
+                    'upgrade_url' => '/subscription',
+                ], 403);
+            }
+
+            if (preg_match('#^api/public/telegram(/|$)#', $request->path()) && !$subscriptions->allowsTelegram($keyUser)) {
+                $this->logRequest($request, $keyRecord, 403, 0, 0, 0, 'Telegram plan required');
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Telegram is available on the Meta Business plan. Please upgrade your subscription.',
+                    'required_plan' => 'meta-business',
+                ], 403);
+            }
+        }
+
+        if ($this->isUnofficialWhatsAppPath($request) && !$keyRecord->user?->is_admin) {
+            $this->logRequest($request, $keyRecord, 403, 0, 0, 0, 'Admin-only legacy WhatsApp API');
+            FraudDetectionService::report('unofficial_whatsapp_api_key_denied', 'high', 'Customer API key attempted to use the admin-only unofficial WhatsApp API', [
+                'endpoint' => $request->path(),
+                'api_key_id' => $keyRecord->id,
+                'user_id' => $keyRecord->user_id,
+            ]);
+
+            return response()->json([
+                'success' => false,
+                'message' => 'This legacy WhatsApp API is restricted to platform administrators.',
+            ], 403);
+        }
+
+        $keyRecord->markUsed();
 
         $start = microtime(true);
         $requestSize = strlen($request->getContent());
@@ -101,6 +137,16 @@ class VerifyApiKey
         $this->logRequest($request, $keyRecord, $response->getStatusCode(), $duration, $requestSize, $responseSize, 'Success');
 
         return $response;
+    }
+
+    private function isUnofficialWhatsAppPath(Request $request): bool
+    {
+        return preg_match('#^api/public/(whatsapp|n8n)(/|$)#', $request->path()) === 1;
+    }
+
+    private function isOfficialPlatformWritePath(Request $request): bool
+    {
+        return preg_match('#^api/public/(meta|seller-bot|telegram|messenger)(/|$)#', $request->path()) === 1;
     }
 
     /**
@@ -136,7 +182,15 @@ class VerifyApiKey
             return $request->isMethod('GET') ? 'seller_bot.read' : 'seller_bot.write';
         }
 
-        if (preg_match('#^api/public/(whatsapp|n8n|telegram|messenger)(/|$)#', $path)) {
+        if (preg_match('#^api/public/telegram(/|$)#', $path)) {
+            return $request->isMethod('GET') ? 'telegram.read' : 'telegram.write';
+        }
+
+        if (preg_match('#^api/public/messenger(/|$)#', $path)) {
+            return $request->isMethod('GET') ? 'messenger.read' : 'messenger.write';
+        }
+
+        if (preg_match('#^api/public/(whatsapp|n8n)(/|$)#', $path)) {
             return $request->isMethod('GET') ? 'legacy.read' : 'legacy.send';
         }
 

@@ -41,6 +41,7 @@ import auth from '@/services/auth';
 import api from '@/services/api';
 import LanguageSwitcher from '@/components/LanguageSwitcher.vue';
 import { isRTL, t, locale } from '@/i18n';
+import { COMPANY_WHATSAPP_LOCAL_DISPLAY, companyWhatsAppUrl } from '@/config/company';
 
 const router = useRouter();
 const isMenuOpen = ref(false);
@@ -50,17 +51,6 @@ const plans = ref([]);
 const loadingPlans = ref(true);
 const expandedFaq = ref(0);
 const activeTab = ref('whatsapp');
-
-// Plan Category Toggle: 'quota' (Starter & Pro) vs 'unlimited' (Business & Partners)
-const planCategory = ref('quota');
-
-// Per-card billing toggle ('monthly' | 'yearly')
-const cardBilling = ref({
-  starter: 'yearly',
-  pro: 'yearly',
-  business: 'yearly',
-  partners: 'yearly',
-});
 
 // Interactive Demo State
 const demoMessages = computed(() => {
@@ -106,12 +96,12 @@ function sendDemoMessage(quickText = null) {
 
     if (text.toLowerCase().includes('price') || text.toLowerCase().includes('cost') || text.includes('سعر') || text.includes('باقة')) {
       reply = locale.value === 'ar'
-        ? 'باقاتنا تبدأ من 0$ للتجربة المجانية، مع باقات احترافية للمؤسسات تشمل أجهزة غير محدودة و API متكامل 💎'
-        : 'Plans start at $0 for Free Trial, with Pro & Unlimited options including full API access & multi-devices 💎';
+        ? 'التسجيل مجاني ويشمل رقم Meta واحداً، والباقات المدفوعة تفتح التشغيل وتزيد حدود الأرقام حتى 5 أرقام مع Telegram 💎'
+        : 'Registration is free with one Meta number; paid plans unlock operations and raise limits up to 5 numbers with Telegram 💎';
     } else if (text.toLowerCase().includes('ban') || text.includes('حظر') || text.includes('أمان') || text.includes('meta') || text.includes('ميتا')) {
       reply = locale.value === 'ar'
-        ? 'نوثق رقمك مباشرة عبر Meta الرسمي، لذلك الواتساب مع Wavixa آمن تماماً وضد الحظر بنسبة 100%! يمكنك إرسال حملاتك بأمان تام وموثوقية رسمية معتمدة من ميتا 🛡️'
-        : 'We officially verify your number directly with Meta, making your WhatsApp 100% safe and anti-ban! Send your campaigns with complete confidence and official Meta reliability 🛡️';
+        ? 'نربط رقمك مباشرة عبر Meta Cloud API الرسمية، فيعمل WhatsApp كقناة أعمال موثوقة ومتوافقة مع سياسات ميتا ويقلل مخاطر الاستخدام غير الرسمي 🛡️'
+        : 'We connect your number directly through the official Meta Cloud API, giving you a reliable WhatsApp Business channel aligned with Meta policies and reducing the risks of unofficial usage 🛡️';
     }
     
     activeDemoList.value.push({
@@ -149,30 +139,55 @@ async function loadPlans() {
 }
 
 const fallbackPlans = [
-  {
-    name: 'الباقة المجانية',
-    slug: 'free',
-    price: '0',
-    description: 'لتجربة المنصة واستكشاف الإمكانيات والربط البرمجي',
-    features: ['100 رسالة تجريبية', 'ربط جهاز واتساب واحد', 'لوحة تحكم أساسية', 'مفاتيح API & Webhooks', 'واتساب ضد الحظر وتوثيق Meta الرسمي', 'دعم فني عبر الشات'],
-    is_free: true,
-  },
-  {
-    name: 'باقة المحترفين (Pro)',
-    slug: 'pro',
-    price: '19',
-    description: 'الأفضل للمتاجر والشركات الناشئة لزيادة المبيعات والأتمتة',
-    features: ['15,000 رسالة شهرياً', 'حتى 5 أجهزة وجلسات متزامنة', 'رد تلقائي بالذكاء الاصطناعي (AI مكانك)', 'حملات تسويقية مجدولة وذكية', 'تكامل n8n و Webhooks كامل', 'واتساب ضد الحظر وتوثيق Meta الرسمي'],
-    is_popular: true,
-  },
-  {
-    name: 'باقة الشركات (Business)',
-    slug: 'business',
-    price: '49',
-    description: 'حلول غير محدودة للشركات الكبرى والوكالات التسويقية',
-    features: ['رسائل غير محدودة بدون قيود', 'أجهزة وجلسات متعددة غير محدودة', 'تكامل شامل: WhatsApp + Telegram + Messenger', 'دعم إعلانات Meta Ads المباشرة', 'واتساب ضد الحظر وتوثيق Meta الرسمي', 'أولوية قصوى في طابور الإرسال', 'مدير حساب ودعم فني مخصص 24/7'],
-  },
+  { name: 'Free', slug: 'free', price: '0.00', meta_numbers_limit: 1, telegram_enabled: false, is_free: true, is_popular: false },
+  { name: 'Meta Basic', slug: 'meta-basic', price: '20.00', meta_numbers_limit: 2, telegram_enabled: false, is_free: false, is_popular: false },
+  { name: 'Meta Growth', slug: 'meta-growth', price: '25.00', meta_numbers_limit: 3, telegram_enabled: false, is_free: false, is_popular: true },
+  { name: 'Meta Business', slug: 'meta-business', price: '35.00', meta_numbers_limit: 5, telegram_enabled: true, is_free: false, is_popular: false },
 ];
+
+const pricingPlanName = (plan) => {
+  if (locale.value !== 'ar') return plan.name;
+  return {
+    free: 'الحساب المجاني',
+    'meta-basic': 'الباقة الأساسية',
+    'meta-growth': 'الباقة المتقدمة',
+    'meta-business': 'باقة الأعمال',
+  }[plan.slug] || plan.name;
+};
+
+const pricingPlanDescription = (plan) => {
+  const ar = {
+    free: 'ربط رقم Meta رسمي واحد وتصفح المنصة قبل الاشتراك.',
+    'meta-basic': 'تشغيل المنصة مع رقمين إجمالاً على WhatsApp الرسمي.',
+    'meta-growth': 'تشغيل المنصة مع ثلاثة أرقام إجمالاً على WhatsApp الرسمي.',
+    'meta-business': 'تشغيل خمسة أرقام WhatsApp رسمية مع Telegram.',
+  };
+  const en = {
+    free: 'Connect one official Meta number and browse the platform before upgrading.',
+    'meta-basic': 'Run the platform with 2 total official WhatsApp numbers.',
+    'meta-growth': 'Run the platform with 3 total official WhatsApp numbers.',
+    'meta-business': 'Run 5 official WhatsApp numbers with Telegram enabled.',
+  };
+  return (locale.value === 'ar' ? ar : en)[plan.slug] || plan.description || '';
+};
+
+const pricingPlanFeatures = (plan) => {
+  const ar = {
+    free: ['رقم Meta واحد', 'تصفح صفحات المنصة', 'العمليات تتطلب الاشتراك'],
+    'meta-basic': ['رقمان إجمالاً', 'تشغيل الرسائل والحملات', 'API والقوالب والمحادثات'],
+    'meta-growth': ['3 أرقام إجمالاً', 'كل مميزات الباقة الأساسية', 'مناسب للفرق النامية'],
+    'meta-business': ['5 أرقام إجمالاً', 'فتح Telegram', 'كل مميزات المنصة'],
+  };
+  const en = {
+    free: ['1 Meta number', 'Browse platform pages', 'Operations require a plan'],
+    'meta-basic': ['2 total numbers', 'Messages and campaigns', 'API, templates and chats'],
+    'meta-growth': ['3 total numbers', 'Everything in Basic', 'For growing teams'],
+    'meta-business': ['5 total numbers', 'Telegram enabled', 'Full platform access'],
+  };
+  return (locale.value === 'ar' ? ar : en)[plan.slug] || plan.features || [];
+};
+
+const pricingPriceLabel = (price) => Number(price) <= 0 ? (locale.value === 'ar' ? 'مجاناً' : 'Free') : `$${Number(price).toLocaleString()}`;
 
 const channelsData = computed(() => ({
   whatsapp: {
@@ -757,468 +772,66 @@ onUnmounted(() => {
       <!-- PRICING SECTION -->
       <section id="pricing" class="py-8 sm:py-16">
         <div class="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8">
-          
-          <div class="text-center max-w-2xl mx-auto mb-5 sm:mb-8">
+          <div class="text-center max-w-2xl mx-auto mb-6 sm:mb-8">
             <div class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-[11px] font-black text-emerald-400 mb-2">
               {{ t('landing.pricing_badge') }}
             </div>
             <h2 class="text-xl sm:text-3xl font-black text-white">{{ t('landing.pricing_title') }}</h2>
-            <p class="text-xs sm:text-sm text-slate-400 mt-1">{{ t('landing.pricing_subtitle') }}</p>
+            <p class="text-xs sm:text-sm text-slate-400 mt-2 leading-6">
+              {{ locale === 'ar' ? 'اشتراك المنصة منفصل تماماً عن تكلفة رسائل Meta. ابدأ مجاناً برقم واحد ثم اختر حد الأرقام المناسب.' : 'Platform subscriptions are fully separate from Meta message costs. Start free with one number, then choose the right number limit.' }}
+            </p>
           </div>
 
-          <!-- Main Plan Category Filter TOGGLE (Quota vs Unlimited) -->
-          <div class="flex items-center justify-center p-1 bg-slate-900/90 border border-slate-800 rounded-2xl max-w-md mx-auto mb-6 shadow-lg">
-            <button
-              type="button"
-              @click="planCategory = 'quota'"
-              :class="[
-                'flex-1 py-2 px-2.5 rounded-xl text-xs font-black transition-all flex items-center justify-center gap-1.5 cursor-pointer',
-                planCategory === 'quota'
-                  ? 'bg-gradient-to-r from-emerald-500 to-teal-500 text-slate-950 shadow-md'
-                  : 'text-slate-400 hover:text-white'
-              ]"
+          <div v-if="loadingPlans" class="flex justify-center py-10">
+            <div class="w-9 h-9 rounded-full border-4 border-slate-800 border-t-emerald-500 animate-spin"></div>
+          </div>
+
+          <div v-else class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4">
+            <article
+              v-for="plan in plans"
+              :key="plan.slug"
+              class="relative rounded-2xl border bg-slate-900/80 p-4 sm:p-5 flex flex-col"
+              :class="plan.is_popular ? 'border-emerald-500/50 shadow-xl shadow-emerald-500/10' : 'border-slate-800'"
             >
-              <Zap class="w-3.5 h-3.5" />
-              <span>{{ t('landing.toggle_quota') }}</span>
-            </button>
-            <button
-              type="button"
-              @click="planCategory = 'unlimited'"
-              :class="[
-                'flex-1 py-2 px-2.5 rounded-xl text-xs font-black transition-all flex items-center justify-center gap-1.5 cursor-pointer',
-                planCategory === 'unlimited'
-                  ? 'bg-gradient-to-r from-emerald-500 to-teal-500 text-slate-950 shadow-md'
-                  : 'text-slate-400 hover:text-white'
-              ]"
-            >
-              <Sparkles class="w-3.5 h-3.5" />
-              <span>{{ t('landing.toggle_unlimited') }}</span>
-            </button>
+              <div v-if="plan.is_popular" class="absolute -top-2.5 right-4 rounded-full bg-emerald-500 px-2.5 py-0.5 text-[9px] font-black text-slate-950">
+                {{ locale === 'ar' ? 'الأكثر اختياراً' : 'Popular' }}
+              </div>
+
+              <h3 class="text-base sm:text-lg font-black text-white mb-1">{{ pricingPlanName(plan) }}</h3>
+              <p class="min-h-10 text-[11px] font-semibold leading-5 text-slate-400 mb-4">{{ pricingPlanDescription(plan) }}</p>
+
+              <div class="flex items-baseline gap-1.5 mb-4">
+                <span class="text-3xl font-black text-white">{{ pricingPriceLabel(plan.price) }}</span>
+                <span v-if="Number(plan.price) > 0" class="text-[11px] font-bold text-slate-500">{{ locale === 'ar' ? '/ شهرياً' : '/ month' }}</span>
+              </div>
+
+              <div class="rounded-xl border border-slate-800 bg-slate-950/70 p-3 mb-4">
+                <p class="text-xs font-black text-emerald-400">{{ plan.meta_numbers_limit }} {{ locale === 'ar' ? 'أرقام Meta إجمالاً' : 'total Meta numbers' }}</p>
+                <p class="text-[10px] font-bold text-slate-500 mt-1">Telegram: {{ plan.telegram_enabled ? (locale === 'ar' ? 'متاح' : 'Included') : '—' }}</p>
+              </div>
+
+              <ul class="space-y-2 mb-5">
+                <li v-for="feature in pricingPlanFeatures(plan)" :key="feature" class="flex items-start gap-2 text-[11px] font-bold leading-5 text-slate-300">
+                  <Check class="w-3.5 h-3.5 shrink-0 text-emerald-400 mt-0.5" />
+                  <span>{{ feature }}</span>
+                </li>
+              </ul>
+
+              <router-link
+                to="/register"
+                class="mt-auto rounded-xl py-2.5 text-center text-xs font-black transition-all active:scale-[0.98]"
+                :class="plan.is_popular ? 'bg-emerald-500 text-slate-950 hover:bg-emerald-400' : 'bg-slate-800 text-white hover:bg-slate-700 border border-slate-700'"
+              >
+                {{ plan.is_free ? (locale === 'ar' ? 'ابدأ مجاناً' : 'Start free') : (locale === 'ar' ? 'ابدأ ثم اشترك' : 'Start then subscribe') }}
+              </router-link>
+            </article>
           </div>
 
-          <!-- 2-Column Compact Paid Cards Grid (2 per row on all screens) -->
-          <div class="max-w-4xl mx-auto mb-3 sm:mb-4">
-            <!-- TAB 1: QUOTA PLANS (Starter & Pro) -->
-            <div v-if="planCategory === 'quota'" class="grid grid-cols-2 gap-2 sm:gap-4 items-stretch">
-              
-              <!-- 1. Starter Plan Card -->
-              <div class="relative rounded-xl sm:rounded-2xl p-2.5 sm:p-5 bg-slate-900/80 border border-slate-800 hover:border-slate-700 flex flex-col justify-between transition-all">
-                <div>
-                  <div class="flex items-center justify-between mb-1 sm:mb-1.5">
-                    <h3 class="text-xs sm:text-base font-black text-white">Starter</h3>
-                    <span class="text-[8px] sm:text-[10px] font-extrabold bg-slate-800 text-slate-300 px-1.5 py-0.2 sm:px-2 sm:py-0.5 rounded">Quota</span>
-                  </div>
-                  <p class="text-[9px] sm:text-[11px] text-slate-400 mb-1.5 sm:mb-3 leading-tight line-clamp-1 sm:line-clamp-none">{{ locale === 'ar' ? 'باقة رسائل للمشاريع الصغيرة' : 'Message quota plan for small stores' }}</p>
-
-                  <!-- Card-Specific Monthly / Yearly Toggle -->
-                  <div class="flex items-center justify-between p-0.5 sm:p-1 bg-slate-950/80 rounded-lg sm:rounded-xl border border-slate-800/80 mb-2 sm:mb-3">
-                    <span class="text-[8px] sm:text-[10px] font-bold text-slate-400 px-1 hidden xs:inline">{{ t('landing.billing_type') }}</span>
-                    <div class="flex items-center gap-0.5 sm:gap-1 w-full xs:w-auto justify-center">
-                      <button
-                        type="button"
-                        @click="cardBilling.starter = 'monthly'"
-                        :class="[
-                          'flex-1 xs:flex-none px-1.5 sm:px-2 py-0.5 rounded text-[8px] sm:text-[10px] font-black transition-all cursor-pointer',
-                          cardBilling.starter === 'monthly' ? 'bg-slate-800 text-white shadow-xs' : 'text-slate-500 hover:text-slate-300'
-                        ]"
-                      >
-                        {{ t('landing.monthly') }}
-                      </button>
-                      <button
-                        type="button"
-                        @click="cardBilling.starter = 'yearly'"
-                        :class="[
-                          'flex-1 xs:flex-none px-1.5 sm:px-2 py-0.5 rounded text-[8px] sm:text-[10px] font-black transition-all flex items-center justify-center gap-0.5 cursor-pointer',
-                          cardBilling.starter === 'yearly' ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/40 shadow-xs' : 'text-slate-500 hover:text-slate-300'
-                        ]"
-                      >
-                        <span>{{ t('landing.yearly') }}</span>
-                        <span class="text-[7px] sm:text-[8px] bg-emerald-500 text-slate-950 px-1 rounded font-extrabold">-17%</span>
-                      </button>
-                    </div>
-                  </div>
-
-                  <!-- Price & Message Display -->
-                  <div class="flex flex-col sm:flex-row sm:items-baseline sm:justify-between gap-1 mb-2 sm:mb-3 pb-2 sm:pb-3 border-b border-slate-800">
-                    <div class="flex items-baseline gap-1">
-                      <span class="text-lg sm:text-3xl font-black text-white">
-                        {{ cardBilling.starter === 'yearly' ? '$190' : '$19' }}
-                      </span>
-                      <span class="text-[9px] sm:text-xs text-slate-400 font-bold">
-                        {{ cardBilling.starter === 'yearly' ? t('landing.per_year') : t('landing.per_month') }}
-                      </span>
-                    </div>
-                    <span class="text-[9px] sm:text-xs font-black text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-1.5 py-0.5 rounded-md w-fit">
-                      {{ cardBilling.starter === 'yearly' ? (locale === 'ar' ? '36k رسالة' : '36k Msgs') : (locale === 'ar' ? '3k رسالة' : '3k Msgs') }}
-                    </span>
-                  </div>
-
-                  <!-- Features -->
-                  <div class="space-y-1 sm:space-y-1.5 mb-2.5 sm:mb-4 text-[9px] sm:text-xs text-slate-300">
-                    <div class="flex items-center gap-1 sm:gap-1.5">
-                      <Check class="w-3 h-3 sm:w-3.5 sm:h-3.5 text-emerald-400 shrink-0" />
-                      <span class="truncate">{{ cardBilling.starter === 'yearly' ? (locale === 'ar' ? '36,000 رسالة للسنة' : '36,000 msgs / yr') : (locale === 'ar' ? '3,000 رسالة رصيد' : '3,000 msgs quota') }}</span>
-                    </div>
-                    <div class="flex items-center gap-1 sm:gap-1.5">
-                      <Check class="w-3 h-3 sm:w-3.5 sm:h-3.5 text-emerald-400 shrink-0" />
-                      <span class="truncate">{{ locale === 'ar' ? 'جهاز WhatsApp واحد' : '1 WhatsApp Device' }}</span>
-                    </div>
-                    <div class="flex items-center gap-1 sm:gap-1.5">
-                      <Check class="w-3 h-3 sm:w-3.5 sm:h-3.5 text-emerald-400 shrink-0" />
-                      <span class="truncate">{{ locale === 'ar' ? 'API & Webhooks كامل' : 'Full API & Webhooks' }}</span>
-                    </div>
-                    <div class="flex items-center gap-1 sm:gap-1.5">
-                      <Check class="w-3 h-3 sm:w-3.5 sm:h-3.5 text-emerald-400 shrink-0" />
-                      <span class="truncate">{{ locale === 'ar' ? 'واتساب ضد الحظر وتوثيق ميتا الرسمي' : 'Official Meta Verified & Anti-Ban' }}</span>
-                    </div>
-                    <div class="flex items-center gap-1 sm:gap-1.5">
-                      <Check class="w-3 h-3 sm:w-3.5 sm:h-3.5 text-emerald-400 shrink-0" />
-                      <span class="truncate">{{ locale === 'ar' ? 'دعم فني بأولوية' : 'Priority Support' }}</span>
-                    </div>
-                  </div>
-                </div>
-
-                <!-- Action Button -->
-                <router-link
-                  :to="'/register?plan=' + (cardBilling.starter === 'yearly' ? 'starter-yearly' : 'starter')"
-                  class="w-full text-center py-1.5 sm:py-2.5 rounded-lg sm:rounded-xl text-[10px] sm:text-xs font-black transition-all bg-slate-800 hover:bg-slate-700 text-white border border-slate-700 block cursor-pointer"
-                >
-                  {{ t('landing.subscribe') }}
-                </router-link>
-              </div>
-
-              <!-- 2. Pro Plan Card (Popular) -->
-              <div class="relative rounded-xl sm:rounded-2xl p-2.5 sm:p-5 bg-gradient-to-b from-slate-900 via-slate-900 to-slate-950 border-2 border-emerald-500/80 shadow-xl shadow-emerald-500/10 flex flex-col justify-between transition-all">
-                <!-- Popular Badge -->
-                <div class="absolute -top-2.5 right-1/2 translate-x-1/2 bg-gradient-to-r from-emerald-500 to-teal-500 text-slate-950 text-[8px] sm:text-[10px] font-black px-2 sm:px-3 py-0.2 sm:py-0.5 rounded-full uppercase shadow-md whitespace-nowrap">
-                  ⭐ {{ locale === 'ar' ? 'الأكثر طلباً' : 'Popular' }}
-                </div>
-
-                <div>
-                  <div class="flex items-center justify-between mb-1 sm:mb-1.5 pt-1">
-                    <h3 class="text-xs sm:text-base font-black text-white">Pro</h3>
-                    <span class="text-[8px] sm:text-[10px] font-extrabold bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 px-1.5 py-0.2 sm:px-2 sm:py-0.5 rounded">Pro</span>
-                  </div>
-                  <p class="text-[9px] sm:text-[11px] text-slate-400 mb-1.5 sm:mb-3 leading-tight line-clamp-1 sm:line-clamp-none">{{ locale === 'ar' ? 'باقة متقدمة للأعمال والمتاجر' : 'Advanced package for growing stores' }}</p>
-
-                  <!-- Card-Specific Monthly / Yearly Toggle -->
-                  <div class="flex items-center justify-between p-0.5 sm:p-1 bg-slate-950/80 rounded-lg sm:rounded-xl border border-slate-800/80 mb-2 sm:mb-3">
-                    <span class="text-[8px] sm:text-[10px] font-bold text-slate-400 px-1 hidden xs:inline">{{ t('landing.billing_type') }}</span>
-                    <div class="flex items-center gap-0.5 sm:gap-1 w-full xs:w-auto justify-center">
-                      <button
-                        type="button"
-                        @click="cardBilling.pro = 'monthly'"
-                        :class="[
-                          'flex-1 xs:flex-none px-1.5 sm:px-2 py-0.5 rounded text-[8px] sm:text-[10px] font-black transition-all cursor-pointer',
-                          cardBilling.pro === 'monthly' ? 'bg-slate-800 text-white shadow-xs' : 'text-slate-500 hover:text-slate-300'
-                        ]"
-                      >
-                        {{ t('landing.monthly') }}
-                      </button>
-                      <button
-                        type="button"
-                        @click="cardBilling.pro = 'yearly'"
-                        :class="[
-                          'flex-1 xs:flex-none px-1.5 sm:px-2 py-0.5 rounded text-[8px] sm:text-[10px] font-black transition-all flex items-center justify-center gap-0.5 cursor-pointer',
-                          cardBilling.pro === 'yearly' ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/40 shadow-xs' : 'text-slate-500 hover:text-slate-300'
-                        ]"
-                      >
-                        <span>{{ t('landing.yearly') }}</span>
-                        <span class="text-[7px] sm:text-[8px] bg-emerald-500 text-slate-950 px-1 rounded font-extrabold">-17%</span>
-                      </button>
-                    </div>
-                  </div>
-
-                  <!-- Price & Message Display -->
-                  <div class="flex flex-col sm:flex-row sm:items-baseline sm:justify-between gap-1 mb-2 sm:mb-3 pb-2 sm:pb-3 border-b border-slate-800">
-                    <div class="flex items-baseline gap-1">
-                      <span class="text-lg sm:text-3xl font-black text-white">
-                        {{ cardBilling.pro === 'yearly' ? '$490' : '$49' }}
-                      </span>
-                      <span class="text-[9px] sm:text-xs text-slate-400 font-bold">
-                        {{ cardBilling.pro === 'yearly' ? t('landing.per_year') : t('landing.per_month') }}
-                      </span>
-                    </div>
-                    <span class="text-[9px] sm:text-xs font-black text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-1.5 py-0.5 rounded-md w-fit">
-                      {{ cardBilling.pro === 'yearly' ? (locale === 'ar' ? '180k رسالة' : '180k Msgs') : (locale === 'ar' ? '15k رسالة' : '15k Msgs') }}
-                    </span>
-                  </div>
-
-                  <!-- Features -->
-                  <div class="space-y-1 sm:space-y-1.5 mb-2.5 sm:mb-4 text-[9px] sm:text-xs text-slate-300">
-                    <div class="flex items-center gap-1 sm:gap-1.5">
-                      <Check class="w-3 h-3 sm:w-3.5 sm:h-3.5 text-emerald-400 shrink-0" />
-                      <span class="truncate">{{ cardBilling.pro === 'yearly' ? (locale === 'ar' ? '180,000 رسالة للسنة' : '180,000 msgs / yr') : (locale === 'ar' ? '15,000 رسالة رصيد' : '15,000 msgs quota') }}</span>
-                    </div>
-                    <div class="flex items-center gap-1 sm:gap-1.5">
-                      <Check class="w-3 h-3 sm:w-3.5 sm:h-3.5 text-emerald-400 shrink-0" />
-                      <span class="truncate">{{ locale === 'ar' ? 'AI مكانك الرد الذكي' : 'AI Smart Auto-Reply' }}</span>
-                    </div>
-                    <div class="flex items-center gap-1 sm:gap-1.5">
-                      <Check class="w-3 h-3 sm:w-3.5 sm:h-3.5 text-emerald-400 shrink-0" />
-                      <span class="truncate">{{ locale === 'ar' ? 'حملات تسويقية مجدولة' : 'Targeted Campaigns' }}</span>
-                    </div>
-                    <div class="flex items-center gap-1 sm:gap-1.5">
-                      <Check class="w-3 h-3 sm:w-3.5 sm:h-3.5 text-emerald-400 shrink-0" />
-                      <span class="truncate">{{ locale === 'ar' ? 'واتساب ضد الحظر وتوثيق ميتا الرسمي' : 'Official Meta Verified & Anti-Ban' }}</span>
-                    </div>
-                    <div class="flex items-center gap-1 sm:gap-1.5">
-                      <Check class="w-3 h-3 sm:w-3.5 sm:h-3.5 text-emerald-400 shrink-0" />
-                      <span class="truncate">{{ locale === 'ar' ? 'عقدة n8n و Webhooks' : 'n8n Node & Webhooks' }}</span>
-                    </div>
-                    <div class="flex items-center gap-1 sm:gap-1.5">
-                      <Check class="w-3 h-3 sm:w-3.5 sm:h-3.5 text-emerald-400 shrink-0" />
-                      <span class="truncate">{{ locale === 'ar' ? 'دعم 24/7 بأولوية' : '24/7 Priority Support' }}</span>
-                    </div>
-                  </div>
-                </div>
-
-                <!-- Action Button -->
-                <router-link
-                  :to="'/register?plan=' + (cardBilling.pro === 'yearly' ? 'pro-yearly' : 'pro')"
-                  class="w-full text-center py-1.5 sm:py-2.5 rounded-lg sm:rounded-xl text-[10px] sm:text-xs font-black transition-all bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-slate-950 shadow-md shadow-emerald-500/20 active:scale-98 block cursor-pointer"
-                >
-                  {{ t('landing.subscribe') }}
-                </router-link>
-              </div>
-
-            </div>
-
-            <!-- TAB 2: UNLIMITED PLANS (Business & Partners) -->
-            <div v-else class="grid grid-cols-2 gap-2 sm:gap-4 items-stretch">
-              
-              <!-- 1. Business Plan Card (Unlimited) -->
-              <div class="relative rounded-xl sm:rounded-2xl p-2.5 sm:p-5 bg-gradient-to-b from-slate-900 to-slate-950 border-2 border-cyan-500/70 shadow-xl shadow-cyan-500/10 flex flex-col justify-between transition-all">
-                <div class="absolute -top-2.5 right-1/2 translate-x-1/2 bg-gradient-to-r from-cyan-500 to-blue-500 text-slate-950 text-[8px] sm:text-[10px] font-black px-2 sm:px-3 py-0.2 sm:py-0.5 rounded-full uppercase shadow-md whitespace-nowrap">
-                  🚀 {{ locale === 'ar' ? 'غير محدود' : 'Unlimited' }}
-                </div>
-
-                <div>
-                  <div class="flex items-center justify-between mb-1 sm:mb-1.5 pt-1">
-                    <h3 class="text-xs sm:text-base font-black text-white">Business</h3>
-                    <span class="text-[8px] sm:text-[10px] font-extrabold bg-cyan-500/20 text-cyan-400 border border-cyan-500/30 px-1.5 py-0.2 sm:px-2 sm:py-0.5 rounded">Unlimited</span>
-                  </div>
-                  <p class="text-[9px] sm:text-[11px] text-slate-400 mb-1.5 sm:mb-3 leading-tight line-clamp-1 sm:line-clamp-none">{{ locale === 'ar' ? 'حل متكامل بدون أي قيود' : 'All-in-one unlimited messaging' }}</p>
-
-                  <!-- Card-Specific Monthly / Yearly Toggle -->
-                  <div class="flex items-center justify-between p-0.5 sm:p-1 bg-slate-950/80 rounded-lg sm:rounded-xl border border-slate-800/80 mb-2 sm:mb-3">
-                    <span class="text-[8px] sm:text-[10px] font-bold text-slate-400 px-1 hidden xs:inline">{{ t('landing.billing_type') }}</span>
-                    <div class="flex items-center gap-0.5 sm:gap-1 w-full xs:w-auto justify-center">
-                      <button
-                        type="button"
-                        @click="cardBilling.business = 'monthly'"
-                        :class="[
-                          'flex-1 xs:flex-none px-1.5 sm:px-2 py-0.5 rounded text-[8px] sm:text-[10px] font-black transition-all cursor-pointer',
-                          cardBilling.business === 'monthly' ? 'bg-slate-800 text-white shadow-xs' : 'text-slate-500 hover:text-slate-300'
-                        ]"
-                      >
-                        {{ t('landing.monthly') }}
-                      </button>
-                      <button
-                        type="button"
-                        @click="cardBilling.business = 'yearly'"
-                        :class="[
-                          'flex-1 xs:flex-none px-1.5 sm:px-2 py-0.5 rounded text-[8px] sm:text-[10px] font-black transition-all flex items-center justify-center gap-0.5 cursor-pointer',
-                          cardBilling.business === 'yearly' ? 'bg-cyan-500/20 text-cyan-400 border border-cyan-500/40 shadow-xs' : 'text-slate-500 hover:text-slate-300'
-                        ]"
-                      >
-                        <span>{{ t('landing.yearly') }}</span>
-                        <span class="text-[7px] sm:text-[8px] bg-cyan-500 text-slate-950 px-1 rounded font-extrabold">-17%</span>
-                      </button>
-                    </div>
-                  </div>
-
-                  <!-- Price & Message Display -->
-                  <div class="flex flex-col sm:flex-row sm:items-baseline sm:justify-between gap-1 mb-2 sm:mb-3 pb-2 sm:pb-3 border-b border-slate-800">
-                    <div class="flex items-baseline gap-1">
-                      <span class="text-lg sm:text-3xl font-black text-white">
-                        {{ cardBilling.business === 'yearly' ? '$1,490' : '$149' }}
-                      </span>
-                      <span class="text-[9px] sm:text-xs text-slate-400 font-bold">
-                        {{ cardBilling.business === 'yearly' ? t('landing.per_year') : t('landing.per_month') }}
-                      </span>
-                    </div>
-                    <span class="text-[9px] sm:text-xs font-black text-cyan-400 bg-cyan-500/10 border border-cyan-500/20 px-1.5 py-0.5 rounded-md w-fit">
-                      {{ locale === 'ar' ? 'غير محدود' : 'Unlimited' }}
-                    </span>
-                  </div>
-
-                  <!-- Features -->
-                  <div class="space-y-1 sm:space-y-1.5 mb-2.5 sm:mb-4 text-[9px] sm:text-xs text-slate-300">
-                    <div class="flex items-center gap-1 sm:gap-1.5">
-                      <Check class="w-3 h-3 sm:w-3.5 sm:h-3.5 text-cyan-400 shrink-0" />
-                      <span class="truncate">{{ locale === 'ar' ? 'رسائل وحملات غير محدودة' : 'Unlimited Messages' }}</span>
-                    </div>
-                    <div class="flex items-center gap-1 sm:gap-1.5">
-                      <Check class="w-3 h-3 sm:w-3.5 sm:h-3.5 text-cyan-400 shrink-0" />
-                      <span class="truncate">{{ locale === 'ar' ? 'واتساب ضد الحظر وتوثيق ميتا الرسمي' : 'Official Meta Verified & Anti-Ban' }}</span>
-                    </div>
-                    <div class="flex items-center gap-1 sm:gap-1.5">
-                      <Check class="w-3 h-3 sm:w-3.5 sm:h-3.5 text-cyan-400 shrink-0" />
-                      <span class="truncate">{{ locale === 'ar' ? 'WhatsApp + Telegram + Messenger' : 'Omnichannel Hub' }}</span>
-                    </div>
-                    <div class="flex items-center gap-1 sm:gap-1.5">
-                      <Check class="w-3 h-3 sm:w-3.5 sm:h-3.5 text-cyan-400 shrink-0" />
-                      <span class="truncate">{{ locale === 'ar' ? 'AI مكانك بدون سقف' : 'Uncapped AI Auto-Reply' }}</span>
-                    </div>
-                    <div class="flex items-center gap-1 sm:gap-1.5">
-                      <Check class="w-3 h-3 sm:w-3.5 sm:h-3.5 text-cyan-400 shrink-0" />
-                      <span class="truncate">{{ locale === 'ar' ? 'API و Webhooks كامل' : 'Full REST API & Webhooks' }}</span>
-                    </div>
-                    <div class="flex items-center gap-1 sm:gap-1.5">
-                      <Check class="w-3 h-3 sm:w-3.5 sm:h-3.5 text-cyan-400 shrink-0" />
-                      <span class="truncate">{{ locale === 'ar' ? 'مدير حساب مخصص 24/7' : 'Account Manager 24/7' }}</span>
-                    </div>
-                  </div>
-                </div>
-
-                <!-- Action Button -->
-                <router-link
-                  :to="'/register?plan=' + (cardBilling.business === 'yearly' ? 'business-yearly' : 'business')"
-                  class="w-full text-center py-1.5 sm:py-2.5 rounded-lg sm:rounded-xl text-[10px] sm:text-xs font-black transition-all bg-gradient-to-r from-cyan-500 to-blue-500 hover:from-cyan-400 hover:to-blue-400 text-slate-950 shadow-md shadow-cyan-500/20 active:scale-98 block cursor-pointer"
-                >
-                  {{ t('landing.subscribe') }}
-                </router-link>
-              </div>
-
-              <!-- 2. Partners Plan Card (Multi-Device Unlimited) -->
-              <div class="relative rounded-xl sm:rounded-2xl p-2.5 sm:p-5 bg-slate-900/80 border border-slate-800 hover:border-slate-700 flex flex-col justify-between transition-all">
-                <div>
-                  <div class="flex items-center justify-between mb-1 sm:mb-1.5">
-                    <h3 class="text-xs sm:text-base font-black text-white">Partners</h3>
-                    <span class="text-[8px] sm:text-[10px] font-extrabold bg-purple-500/20 text-purple-400 border border-purple-500/30 px-1.5 py-0.2 sm:px-2 sm:py-0.5 rounded">100 Devices</span>
-                  </div>
-                  <p class="text-[9px] sm:text-[11px] text-slate-400 mb-1.5 sm:mb-3 leading-tight line-clamp-1 sm:line-clamp-none">{{ locale === 'ar' ? 'للوكالات وإدارة حسابات متعددة' : 'For agencies managing multi-clients' }}</p>
-
-                  <!-- Card-Specific Monthly / Yearly Toggle -->
-                  <div class="flex items-center justify-between p-0.5 sm:p-1 bg-slate-950/80 rounded-lg sm:rounded-xl border border-slate-800/80 mb-2 sm:mb-3">
-                    <span class="text-[8px] sm:text-[10px] font-bold text-slate-400 px-1 hidden xs:inline">{{ t('landing.billing_type') }}</span>
-                    <div class="flex items-center gap-0.5 sm:gap-1 w-full xs:w-auto justify-center">
-                      <button
-                        type="button"
-                        @click="cardBilling.partners = 'monthly'"
-                        :class="[
-                          'flex-1 xs:flex-none px-1.5 sm:px-2 py-0.5 rounded text-[8px] sm:text-[10px] font-black transition-all cursor-pointer',
-                          cardBilling.partners === 'monthly' ? 'bg-slate-800 text-white shadow-xs' : 'text-slate-500 hover:text-slate-300'
-                        ]"
-                      >
-                        {{ t('landing.monthly') }}
-                      </button>
-                      <button
-                        type="button"
-                        @click="cardBilling.partners = 'yearly'"
-                        :class="[
-                          'flex-1 xs:flex-none px-1.5 sm:px-2 py-0.5 rounded text-[8px] sm:text-[10px] font-black transition-all flex items-center justify-center gap-0.5 cursor-pointer',
-                          cardBilling.partners === 'yearly' ? 'bg-purple-500/20 text-purple-400 border border-purple-500/40 shadow-xs' : 'text-slate-500 hover:text-slate-300'
-                        ]"
-                      >
-                        <span>{{ t('landing.yearly') }}</span>
-                        <span class="text-[7px] sm:text-[8px] bg-purple-500 text-slate-950 px-1 rounded font-extrabold">-17%</span>
-                      </button>
-                    </div>
-                  </div>
-
-                  <!-- Price & Message Display -->
-                  <div class="flex flex-col sm:flex-row sm:items-baseline sm:justify-between gap-1 mb-2 sm:mb-3 pb-2 sm:pb-3 border-b border-slate-800">
-                    <div class="flex items-baseline gap-1">
-                      <span class="text-lg sm:text-3xl font-black text-white">
-                        {{ cardBilling.partners === 'yearly' ? '$2,990' : '$299' }}
-                      </span>
-                      <span class="text-[9px] sm:text-xs text-slate-400 font-bold">
-                        {{ cardBilling.partners === 'yearly' ? t('landing.per_year') : t('landing.per_month') }}
-                      </span>
-                    </div>
-                    <span class="text-[9px] sm:text-xs font-black text-purple-400 bg-purple-500/10 border border-purple-500/20 px-1.5 py-0.5 rounded-md w-fit">
-                      {{ locale === 'ar' ? '100 جهاز' : '100 Devs' }}
-                    </span>
-                  </div>
-
-                  <!-- Features -->
-                  <div class="space-y-1 sm:space-y-1.5 mb-2.5 sm:mb-4 text-[9px] sm:text-xs text-slate-300">
-                    <div class="flex items-center gap-1 sm:gap-1.5">
-                      <Check class="w-3 h-3 sm:w-3.5 sm:h-3.5 text-purple-400 shrink-0" />
-                      <span class="truncate">{{ locale === 'ar' ? 'واتساب ضد الحظر وتوثيق ميتا الرسمي' : 'Official Meta Verified & Anti-Ban' }}</span>
-                    </div>
-                    <div class="flex items-center gap-1 sm:gap-1.5">
-                      <Check class="w-3 h-3 sm:w-3.5 sm:h-3.5 text-purple-400 shrink-0" />
-                      <span class="truncate">{{ locale === 'ar' ? '100 جهاز متزامن' : '100 WhatsApp Devices' }}</span>
-                    </div>
-                    <div class="flex items-center gap-1 sm:gap-1.5">
-                      <Check class="w-3 h-3 sm:w-3.5 sm:h-3.5 text-purple-400 shrink-0" />
-                      <span class="truncate">{{ locale === 'ar' ? 'رسائل غير محدودة' : 'Unlimited Messages' }}</span>
-                    </div>
-                    <div class="flex items-center gap-1 sm:gap-1.5">
-                      <Check class="w-3 h-3 sm:w-3.5 sm:h-3.5 text-purple-400 shrink-0" />
-                      <span class="truncate">{{ locale === 'ar' ? 'API مخصص وتقارير' : 'Custom APIs & Reports' }}</span>
-                    </div>
-                    <div class="flex items-center gap-1 sm:gap-1.5">
-                      <Check class="w-3 h-3 sm:w-3.5 sm:h-3.5 text-purple-400 shrink-0" />
-                      <span class="truncate">{{ locale === 'ar' ? 'أعلى أولوية وسرعة' : 'Highest Queue Priority' }}</span>
-                    </div>
-                    <div class="flex items-center gap-1 sm:gap-1.5">
-                      <Check class="w-3 h-3 sm:w-3.5 sm:h-3.5 text-purple-400 shrink-0" />
-                      <span class="truncate">{{ locale === 'ar' ? 'دعم VIP هاتفي 24/7' : '24/7 VIP Phone Support' }}</span>
-                    </div>
-                  </div>
-                </div>
-
-                <!-- Action Button -->
-                <router-link
-                  :to="'/register?plan=' + (cardBilling.partners === 'yearly' ? 'partners-yearly' : 'partners')"
-                  class="w-full text-center py-1.5 sm:py-2.5 rounded-lg sm:rounded-xl text-[10px] sm:text-xs font-black transition-all bg-slate-800 hover:bg-slate-700 text-white border border-slate-700 block cursor-pointer"
-                >
-                  {{ t('landing.subscribe') }}
-                </router-link>
-              </div>
-
-            </div>
+          <div class="mt-5 rounded-2xl border border-emerald-500/20 bg-emerald-500/10 p-4 text-center">
+            <p class="text-xs sm:text-sm font-bold leading-6 text-emerald-100/90">
+              {{ locale === 'ar' ? 'تكلفة رسائل WhatsApp تحسبها Meta حسب نوع الرسالة والبلد، ويتم شحنها كرصيد مستقل داخل Wavixa.' : 'WhatsApp message fees are set by Meta according to message type and country, and are recharged as an independent balance inside Wavixa.' }}
+            </p>
           </div>
-
-          <!-- FULL-WIDTH FREE PLAN CARD UNDERNEATH -->
-          <div class="max-w-4xl mx-auto">
-            <div class="relative rounded-xl sm:rounded-2xl p-3 sm:p-5 bg-gradient-to-r from-slate-900/90 via-slate-900/60 to-slate-900/90 border border-slate-800 hover:border-slate-700 transition-all flex flex-col md:flex-row md:items-center justify-between gap-3 sm:gap-4">
-              <div class="flex-1">
-                <div class="flex items-center gap-2 mb-1">
-                  <h3 class="text-xs sm:text-base font-black text-white">{{ t('landing.free_trial_title') }}</h3>
-                  <span class="text-[8px] sm:text-[10px] font-black bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 px-1.5 py-0.2 sm:px-2 sm:py-0.5 rounded-md">{{ t('landing.free_trial_badge') }}</span>
-                </div>
-                <p class="text-[10px] sm:text-xs text-slate-400 mb-2 sm:mb-3 leading-relaxed">
-                  {{ t('landing.free_trial_desc') }}
-                </p>
-
-                <!-- Horizontal Feature Badges -->
-                <div class="flex flex-wrap items-center gap-1.5 sm:gap-2 text-[10px] sm:text-xs text-slate-300">
-                  <span class="flex items-center gap-1 bg-slate-950/80 px-2 py-0.5 sm:py-1 rounded-lg border border-slate-800 text-[10px] sm:text-[11px] font-medium">
-                    <Check class="w-3 h-3 text-emerald-400" /> {{ locale === 'ar' ? '100 رسالة تجريبية' : '100 Test Messages' }}
-                  </span>
-                  <span class="flex items-center gap-1 bg-slate-950/80 px-2 py-0.5 sm:py-1 rounded-lg border border-slate-800 text-[10px] sm:text-[11px] font-medium">
-                    <Check class="w-3 h-3 text-emerald-400" /> {{ locale === 'ar' ? 'جهاز WhatsApp واحد' : '1 WhatsApp Device' }}
-                  </span>
-                  <span class="flex items-center gap-1 bg-slate-950/80 px-2 py-0.5 sm:py-1 rounded-lg border border-slate-800 text-[10px] sm:text-[11px] font-medium">
-                    <Check class="w-3 h-3 text-emerald-400" /> {{ locale === 'ar' ? 'مفاتيح API & Webhooks' : 'API Keys & Webhooks' }}
-                  </span>
-                  <span class="flex items-center gap-1 bg-slate-950/80 px-2 py-0.5 sm:py-1 rounded-lg border border-slate-800 text-[10px] sm:text-[11px] font-medium">
-                    <Check class="w-3 h-3 text-emerald-400" /> {{ locale === 'ar' ? 'دعم فني مباشر' : 'Live Support' }}
-                  </span>
-                </div>
-              </div>
-
-              <!-- Price & CTA in right side -->
-              <div class="flex sm:flex-row md:flex-col items-center md:items-end justify-between gap-2 sm:gap-3 pt-2 md:pt-0 border-t md:border-t-0 border-slate-800">
-                <div class="text-right">
-                  <span class="text-xl sm:text-3xl font-black text-white">0$</span>
-                  <span class="text-[10px] sm:text-[11px] text-slate-400 font-bold block -mt-0.5 sm:-mt-1">{{ t('landing.free_trial_lifetime') }}</span>
-                </div>
-                <router-link
-                  to="/register"
-                  class="bg-slate-800 hover:bg-slate-700 text-white border border-slate-700 px-4 sm:px-5 py-2 sm:py-2.5 rounded-xl text-[10px] sm:text-xs font-black transition-all shadow-sm hover:text-emerald-400 cursor-pointer whitespace-nowrap"
-                >
-                  {{ t('landing.free_trial_cta') }}
-                </router-link>
-              </div>
-            </div>
-          </div>
-
         </div>
       </section>
 
@@ -1287,7 +900,7 @@ onUnmounted(() => {
               </router-link>
 
               <a 
-                href="https://wa.me/201024520482" 
+                :href="companyWhatsAppUrl()" 
                 target="_blank" 
                 class="w-full sm:w-auto bg-slate-900 hover:bg-slate-800 border border-slate-700 text-white px-5 py-3.5 rounded-xl font-bold text-xs sm:text-sm transition-all flex items-center justify-center gap-2"
               >
@@ -1341,7 +954,7 @@ onUnmounted(() => {
           <div>
             <h4 class="text-xs font-black text-white mb-2.5">{{ t('landing.footer_developers') }}</h4>
             <ul class="space-y-1.5 text-[11px]">
-              <li><a href="https://wa.me/201024520482" target="_blank" class="hover:text-emerald-400 transition-colors">WhatsApp Support</a></li>
+              <li><a :href="companyWhatsAppUrl()" target="_blank" class="hover:text-emerald-400 transition-colors">WhatsApp Support</a></li>
               <li><router-link to="/api-docs" class="hover:text-emerald-400 transition-colors">API Docs & SDK</router-link></li>
               <li><router-link to="/login" class="hover:text-emerald-400 transition-colors">{{ t('landing.login') }}</router-link></li>
               <li><router-link to="/register" class="hover:text-emerald-400 transition-colors">{{ t('landing.start_free') }}</router-link></li>
@@ -1356,12 +969,12 @@ onUnmounted(() => {
                 <a href="mailto:support@wavixa.net" class="truncate hover:text-emerald-400 transition-colors">support@wavixa.net</a>
                 <span class="text-slate-700">|</span>
                 <a
-                  :href="'https://wa.me/201011679726?text=' + encodeURIComponent(locale === 'ar' ? 'أحتاج إلى الدعم في الموقع' : 'I need support on the website')"
+                  :href="companyWhatsAppUrl(locale === 'ar' ? 'أحتاج إلى الدعم في الموقع' : 'I need support on the website')"
                   target="_blank"
                   rel="noopener"
                   class="hover:text-emerald-400 transition-colors font-bold"
                   dir="ltr"
-                >01011679726</a>
+                >{{ COMPANY_WHATSAPP_LOCAL_DISPLAY }}</a>
               </div>
             </div>
           </div>

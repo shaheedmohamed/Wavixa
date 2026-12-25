@@ -16,6 +16,7 @@
             <span>{{ t('api_keys_page.api_guide') }}</span>
           </router-link>
           <button
+            v-if="hasPlatformAccess"
             @click="showCreateModal = true"
             class="flex items-center gap-2 px-4 py-2 bg-indigo-600 text-white text-sm font-bold rounded-xl hover:bg-indigo-700 transition-all shadow-sm active:scale-95"
           >
@@ -24,6 +25,8 @@
           </button>
         </div>
       </div>
+
+      <SubscriptionLockCard v-if="accessLoaded && !hasPlatformAccess" />
 
       <!-- Stats Grid -->
       <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
@@ -86,7 +89,7 @@
               <tr class="bg-gray-50/50 border-b border-gray-50">
                 <th class="px-6 py-4 text-xs font-bold text-gray-400 uppercase tracking-wider">{{ t('api_keys_page.th_name') }}</th>
                 <th class="px-6 py-4 text-xs font-bold text-gray-400 uppercase tracking-wider">{{ t('api_keys_page.th_key') }}</th>
-                <th class="px-6 py-4 text-xs font-bold text-gray-400 uppercase tracking-wider">{{ t('api_keys_page.th_device') }}</th>
+                <th class="px-6 py-4 text-xs font-bold text-gray-400 uppercase tracking-wider">{{ isAdmin ? t('api_keys_page.th_device') : (isRTL ? 'الربط' : 'Binding') }}</th>
                 <th class="px-6 py-4 text-xs font-bold text-gray-400 uppercase tracking-wider">{{ t('api_keys_page.th_status') }}</th>
                 <th class="px-6 py-4 text-xs font-bold text-gray-400 uppercase tracking-wider">{{ t('api_keys_page.th_requests') }}</th>
                 <th class="px-6 py-4 text-xs font-bold text-gray-400 uppercase tracking-wider">{{ t('api_keys_page.th_last_used') }}</th>
@@ -121,7 +124,7 @@
                 </td>
                 <td class="px-6 py-4">
                   <div class="flex flex-col gap-1">
-                    <span v-if="key.whatsapp_session" class="inline-flex items-center gap-1.5 text-xs font-bold text-gray-700">
+                    <span v-if="isAdmin && key.whatsapp_session" class="inline-flex items-center gap-1.5 text-xs font-bold text-gray-700">
                       <span class="w-2 h-2 rounded-full" :class="key.whatsapp_session.status === 'connected' ? 'bg-green-500' : 'bg-gray-300'"></span>
                       <span dir="ltr">{{ key.whatsapp_session.device_name || key.whatsapp_session.phone_number || 'Device ' + key.whatsapp_session.id }}</span>
                     </span>
@@ -129,11 +132,11 @@
                       <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
                       <span dir="ltr">Meta: {{ key.meta_phone_number.phone_number }}</span>
                     </span>
-                    <span v-if="key.allow_remote_pairing" class="inline-flex items-center gap-1.5 text-xs font-bold text-indigo-600">
+                    <span v-if="isAdmin && key.allow_remote_pairing" class="inline-flex items-center gap-1.5 text-xs font-bold text-indigo-600">
                       <span class="w-2 h-2 rounded-full bg-indigo-500"></span>
                       API Pairing ({{ key.remote_pairing_limit }})
                     </span>
-                    <span v-if="!key.whatsapp_session && !key.meta_phone_number && !key.allow_remote_pairing" class="text-xs font-bold text-gray-400">{{ isRTL ? 'غير مرتبط' : 'Unlinked' }}</span>
+                    <span v-if="!key.meta_phone_number && (!isAdmin || (!key.whatsapp_session && !key.allow_remote_pairing))" class="text-xs font-bold text-gray-400">{{ isRTL ? 'غير مرتبط' : 'Unlinked' }}</span>
                   </div>
                 </td>
                 <td class="px-6 py-4">
@@ -146,7 +149,7 @@
                 <td class="px-6 py-4 text-xs font-bold text-gray-400">{{ formatDate(key.created_at) }}</td>
                 <td class="px-6 py-4" :class="isRTL ? 'text-left' : 'text-right'">
                   <div class="flex items-center gap-2 opacity-0 group-hover:opacity-100 transition-opacity" :class="isRTL ? 'justify-end' : 'justify-end'">
-                    <button @click="openEdit(key)" class="p-2 text-gray-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition-all" :title="isRTL ? 'تعديل' : 'Edit'">
+                    <button v-if="hasPlatformAccess" @click="openEdit(key)" class="p-2 text-gray-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition-all" :title="isRTL ? 'تعديل' : 'Edit'">
                       <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" /></svg>
                     </button>
                     <button @click="openUsage(key)" class="p-2 text-gray-400 hover:text-emerald-600 hover:bg-emerald-50 rounded-lg transition-all" :title="isRTL ? 'إحصائيات الاستخدام' : 'Usage stats'">
@@ -158,16 +161,16 @@
                     <button @click="copyKey(key)" class="p-2 text-gray-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition-all" :title="t('api_keys_page.copy')">
                       <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" /></svg>
                     </button>
-                    <button @click="testKey(key)" class="p-2 text-gray-400 hover:text-green-600 hover:bg-green-50 rounded-lg transition-all" title="Test">
+                    <button v-if="hasPlatformAccess" @click="testKey(key)" class="p-2 text-gray-400 hover:text-green-600 hover:bg-green-50 rounded-lg transition-all" title="Test">
                       <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z" /><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
                     </button>
-                    <button @click="regenerateKey(key)" class="p-2 text-gray-400 hover:text-amber-600 hover:bg-amber-50 rounded-lg transition-all" title="Regenerate">
+                    <button v-if="hasPlatformAccess" @click="regenerateKey(key)" class="p-2 text-gray-400 hover:text-amber-600 hover:bg-amber-50 rounded-lg transition-all" title="Regenerate">
                       <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" /></svg>
                     </button>
-                    <button @click="toggleKey(key)" class="p-2 text-gray-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition-all" :title="key.is_active ? t('api_keys_page.revoke') : 'Enable'">
+                    <button v-if="hasPlatformAccess" @click="toggleKey(key)" class="p-2 text-gray-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition-all" :title="key.is_active ? t('api_keys_page.revoke') : 'Enable'">
                       <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" :d="key.is_active ? 'M10 9v6m4-6v6m7-3a9 9 0 11-18 0 9 9 0 0118 0z' : 'M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z'" /></svg>
                     </button>
-                    <button @click="deleteKey(key)" class="p-2 text-gray-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-all" :title="t('api_keys_page.delete')">
+                    <button v-if="hasPlatformAccess" @click="deleteKey(key)" class="p-2 text-gray-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-all" :title="t('api_keys_page.delete')">
                       <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" /></svg>
                     </button>
                   </div>
@@ -210,12 +213,12 @@
           </div>
           <div class="space-y-2">
             <label class="block text-xs font-black text-gray-400 uppercase tracking-widest">{{ isRTL ? 'ربط المفتاح بـ' : 'Bind key to' }}</label>
-            <div class="grid grid-cols-3 gap-2">
+            <div class="grid gap-2" :class="isAdmin ? 'grid-cols-3' : 'grid-cols-2'">
               <button type="button" @click="newKey.bind_type = ''"
                 :class="['px-3 py-2.5 rounded-xl text-xs font-black border transition-all', newKey.bind_type === '' ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-gray-50 text-gray-500 border-gray-100 hover:border-indigo-200']">
                 {{ isRTL ? 'بدون ربط' : 'Unbound' }}
               </button>
-              <button type="button" @click="newKey.bind_type = 'device'"
+              <button v-if="isAdmin" type="button" @click="newKey.bind_type = 'device'"
                 :class="['px-3 py-2.5 rounded-xl text-xs font-black border transition-all', newKey.bind_type === 'device' ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-gray-50 text-gray-500 border-gray-100 hover:border-indigo-200']">
                 {{ isRTL ? 'جهاز واتساب' : 'WA Device' }}
               </button>
@@ -226,15 +229,15 @@
             </div>
           </div>
 
-          <div v-if="newKey.bind_type === 'device'" class="space-y-2">
+          <div v-if="isAdmin && newKey.bind_type === 'device'" class="space-y-2">
             <label class="block text-xs font-black text-gray-400 uppercase tracking-widest">{{ t('api_keys_page.modal_select_device') }}</label>
             <select
               v-model="newKey.whatsapp_session_id"
               class="w-full bg-gray-50 border border-gray-100 rounded-2xl px-6 py-3 text-gray-900 font-bold focus:bg-white focus:border-indigo-300 transition-all outline-none"
             >
               <option value="">{{ isRTL ? 'أي جهاز متصل' : 'Any connected device' }}</option>
-              <option value="remote" :disabled="!canUseRemotePairing">
-                {{ canUseRemotePairing ? (isRTL ? 'اتصال جديد عبر API' : 'New API Connection') : (isRTL ? 'اتصال جديد عبر API (Partners فقط)' : 'New API Connection (Partners only)') }}
+              <option value="remote">
+                {{ isRTL ? 'اتصال جديد عبر API' : 'New API Connection' }}
               </option>
               <option v-for="device in connectedDevices" :key="device.id" :value="device.id">
                 {{ device.phone_number || device.device_name || 'Device ' + device.id }}
@@ -256,7 +259,7 @@
             <p v-else class="text-[10px] text-gray-400 font-bold">{{ isRTL ? 'المفتاح المربوط يشتغل على الرقم ده بس وميشوفش باقي الأرقام.' : 'A bound key works on that number only and cannot see the others.' }}</p>
           </div>
 
-          <div v-if="newKey.whatsapp_session_id === 'remote'" class="space-y-2">
+          <div v-if="isAdmin && newKey.whatsapp_session_id === 'remote'" class="space-y-2">
             <label class="block text-xs font-black text-gray-400 uppercase tracking-widest">{{ isRTL ? 'حد اتصالات الـ API' : 'API Connection Limit' }}</label>
             <input
               v-model.number="newKey.remote_pairing_limit"
@@ -269,9 +272,9 @@
 
           <div class="space-y-2">
             <label class="block text-xs font-black text-gray-400 uppercase tracking-widest">{{ isRTL ? 'الصلاحيات' : 'Permissions' }}</label>
-            <p class="text-[10px] text-gray-400 font-bold">{{ isRTL ? 'سيبها فاضية = صلاحية كاملة على كل حاجة.' : 'Leave empty = full access to everything.' }}</p>
+            <p class="text-[10px] text-gray-400 font-bold">{{ isRTL ? (isAdmin ? 'سيبها فاضية = صلاحية كاملة على كل حاجة.' : 'سيبها فاضية = صلاحية كاملة على واجهات Meta الرسمية.') : (isAdmin ? 'Leave empty = full access to everything.' : 'Leave empty = full access to the official Meta APIs.') }}</p>
             <div class="grid grid-cols-1 gap-1.5 max-h-40 overflow-y-auto rounded-2xl border border-gray-100 bg-gray-50 p-3">
-              <label v-for="(desc, scope) in availableScopes" :key="scope" class="flex items-center gap-2 text-xs font-bold text-gray-600 cursor-pointer">
+              <label v-for="(desc, scope) in visibleScopes" :key="scope" class="flex items-center gap-2 text-xs font-bold text-gray-600 cursor-pointer">
                 <input type="checkbox" :value="scope" v-model="newKey.permissions" class="rounded border-gray-300 text-indigo-600 focus:ring-indigo-500" />
                 <span class="font-mono text-indigo-600" dir="ltr">{{ scope }}</span>
                 <span class="text-gray-400">{{ desc }}</span>
@@ -460,7 +463,7 @@
             <p class="text-[10px] font-black text-violet-400 uppercase tracking-widest">Webhook URL</p>
             <p class="text-sm font-bold text-violet-900 font-mono break-all" dir="ltr">{{ webhookKey?.webhook_url || (isRTL ? 'غير مضبوط — عدّل المفتاح لإضافته' : 'Not set — edit the key to add one') }}</p>
           </div>
-          <button v-if="webhookKey?.webhook_url" @click="sendTestWebhook" :disabled="testingWebhook"
+          <button v-if="webhookKey?.webhook_url && hasPlatformAccess" @click="sendTestWebhook" :disabled="testingWebhook"
             class="w-full bg-violet-600 hover:bg-violet-700 disabled:opacity-50 text-white px-4 py-2.5 rounded-2xl font-black text-xs transition-all active:scale-95">
             {{ testingWebhook ? t('common.loading') : (isRTL ? 'إرسال Webhook تجريبي' : 'Send Test Webhook') }}
           </button>
@@ -498,10 +501,12 @@ import api from '@/services/api';
 import auth from '@/services/auth';
 import { t, isRTL } from '@/i18n';
 import DashboardLayout from '@/layouts/DashboardLayout.vue';
+import SubscriptionLockCard from '@/components/SubscriptionLockCard.vue';
+import { usePlatformAccess } from '@/composables/usePlatformAccess';
 
 export default {
   name: 'ApiKeys',
-  components: { DashboardLayout },
+  components: { DashboardLayout, SubscriptionLockCard },
   setup() {
     const router = useRouter();
     const apiKeys = ref({ data: [], total: 0, current_page: 1, last_page: 1 });
@@ -526,10 +531,18 @@ export default {
     const emptyKeyForm = () => ({ name: '', expires_at: '', bind_type: '', whatsapp_session_id: '', meta_phone_number_id: '', remote_pairing_limit: 1, permissions: [], webhook_url: '', webhook_events: [], allowed_ips_text: '', rate_limit: '' });
     const newKey = ref(emptyKeyForm());
     const currentUser = ref(auth.getUser() || {});
-    const canUseRemotePairing = computed(() => {
-      const plan = (currentUser.value?.subscription_plan || '').toLowerCase();
-      return plan.includes('partners') && currentUser.value?.subscription_status === 'active';
+    const isAdmin = computed(() => currentUser.value?.is_admin === true);
+    const { hasPlatformAccess, loaded: accessLoaded, metaNumberLimit, loadPlatformAccess } = usePlatformAccess();
+    const visibleScopes = computed(() => {
+      if (isAdmin.value) return availableScopes.value;
+      const hidden = ['send_messages', 'read_message_status', 'read_sessions', 'read_balance', 'use_webhooks'];
+      return Object.fromEntries(Object.entries(availableScopes.value || {}).filter(([scope]) => !hidden.includes(scope)));
     });
+    const normalizeEditablePermissions = (permissions) => {
+      if (isAdmin.value) return permissions || [];
+      const aliases = { send_messages: 'meta.send', read_message_status: 'meta.read', read_sessions: 'meta.read', read_balance: 'meta.read', use_webhooks: 'meta.read' };
+      return [...new Set((permissions || []).map(scope => aliases[scope] || scope))];
+    };
     const createError = ref('');
     const isCreating = ref(false);
     const toast = ref({ show: false, message: '' });
@@ -550,8 +563,10 @@ export default {
         router.push('/login');
         return;
       }
-      await loadApiKeys();
-      await loadConnectedDevices();
+      await Promise.all([loadPlatformAccess(), loadApiKeys()]);
+      if (isAdmin.value) {
+        await loadConnectedDevices();
+      }
       await loadMetaNumbers();
       await loadScopes();
 
@@ -568,6 +583,10 @@ export default {
     });
 
     const loadConnectedDevices = async () => {
+      if (!isAdmin.value) {
+        connectedDevices.value = [];
+        return;
+      }
       try {
         const response = await api.get('/whatsapp/sessions');
         if (response.success) {
@@ -582,7 +601,8 @@ export default {
       try {
         const response = await api.get('/meta-test/phone-numbers');
         if (response.success) {
-          metaNumbers.value = (response.data || []).filter(n => n.is_active);
+          const rows = (response.data || []).filter(n => n.is_active).sort((a, b) => a.id - b.id);
+          metaNumbers.value = isAdmin.value ? rows : rows.slice(0, Number(metaNumberLimit.value || 1));
         }
       } catch (err) {
         console.error('Error loading Meta numbers:', err);
@@ -662,6 +682,7 @@ export default {
     };
 
     const submitKey = async () => {
+      if (!hasPlatformAccess.value) return;
       try {
         isCreating.value = true;
         createError.value = '';
@@ -694,15 +715,16 @@ export default {
     };
 
     const openEdit = (key) => {
+      if (!hasPlatformAccess.value) return;
       editingKey.value = key;
       newKey.value = {
         name: key.name,
         expires_at: key.expires_at ? key.expires_at.slice(0, 10) : '',
-        bind_type: key.meta_phone_number_id ? 'meta' : ((key.whatsapp_session_id || key.allow_remote_pairing) ? 'device' : ''),
+        bind_type: key.meta_phone_number_id ? 'meta' : ((isAdmin.value && (key.whatsapp_session_id || key.allow_remote_pairing)) ? 'device' : ''),
         whatsapp_session_id: key.whatsapp_session_id || '',
         meta_phone_number_id: key.meta_phone_number_id || '',
         remote_pairing_limit: key.remote_pairing_limit || 1,
-        permissions: key.permissions || [],
+        permissions: normalizeEditablePermissions(key.permissions),
         webhook_url: key.webhook_url || '',
         webhook_events: key.webhook_events || [],
         allowed_ips_text: (key.allowed_ips || []).join(', '),
@@ -750,6 +772,7 @@ export default {
     };
 
     const sendTestWebhook = async () => {
+      if (!hasPlatformAccess.value) return;
       if (!webhookKey.value) return;
       try {
         testingWebhook.value = true;
@@ -770,6 +793,7 @@ export default {
     };
 
     const testKey = async (key) => {
+      if (!hasPlatformAccess.value) return;
       try {
         const response = await api.post(`/api-keys/${key.id}/test`, {});
         if (response.success) {
@@ -788,6 +812,7 @@ export default {
     };
 
     const regenerateKey = async (key) => {
+      if (!hasPlatformAccess.value) return;
       if (!confirm(isRTL.value ? 'هل أنت متأكد؟ سيتم تعطيل المفتاح القديم فوراً.' : 'Are you sure? The previous key will be invalidated immediately.')) return;
       try {
         const response = await api.post(`/api-keys/${key.id}/regenerate`, {});
@@ -803,6 +828,7 @@ export default {
     };
 
     const toggleKey = async (key) => {
+      if (!hasPlatformAccess.value) return;
       try {
         const response = await api.put(`/api-keys/${key.id}`, { is_active: !key.is_active });
         if (response.success) {
@@ -815,6 +841,7 @@ export default {
     };
 
     const deleteKey = async (key) => {
+      if (!hasPlatformAccess.value) return;
       if (!confirm(isRTL.value ? 'هل أنت متأكد من رغبتك في حذف هذا المفتاح؟ لا يمكن التراجع عن هذا الإجراء.' : 'Are you sure you want to delete this API key? This action is irreversible.')) return;
       try {
         const response = await api.delete(`/api-keys/${key.id}`);
@@ -856,7 +883,10 @@ export default {
       metaNumbers,
       activeKeysCount,
       totalRequests,
-      canUseRemotePairing,
+      isAdmin,
+      hasPlatformAccess,
+      accessLoaded,
+      visibleScopes,
       loadApiKeys,
       loadConnectedDevices,
       debounceSearch,

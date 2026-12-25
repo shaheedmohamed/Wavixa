@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Jobs\SendWebhookJob;
 use App\Models\Webhook;
+use App\Models\User;
 use App\Models\WebhookLog;
 
 class WebhookDispatcher
@@ -13,6 +14,13 @@ class WebhookDispatcher
      */
     public static function dispatch(int $userId, string $event, array $payload): void
     {
+        if (preg_match('/^(message|session)\./', $event)) {
+            $user = User::find($userId);
+            if (!$user?->is_admin) {
+                return;
+            }
+        }
+
         $webhooks = Webhook::where('user_id', $userId)
             ->where('is_active', true)
             ->get();

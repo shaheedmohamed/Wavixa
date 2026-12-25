@@ -64,6 +64,22 @@ class ProcessMetaTestCampaignJob implements ShouldQueue
                 break;
             }
 
+            if ($user && !$subscriptionService->hasPlatformAccess($user)) {
+                $campaign->update([
+                    'status' => MetaTestCampaign::STATUS_PAUSED,
+                    'error_message' => 'Paused: active subscription required.',
+                ]);
+                break;
+            }
+
+            if ($user && !$subscriptionService->isMetaPhoneNumberAllowed($user, (int) $phone->id)) {
+                $campaign->update([
+                    'status' => MetaTestCampaign::STATUS_PAUSED,
+                    'error_message' => 'Paused: this number exceeds the current plan limit.',
+                ]);
+                break;
+            }
+
             if ($user && !$subscriptionService->hasRemainingMessages($user)) {
                 $campaign->update([
                     'status' => MetaTestCampaign::STATUS_PAUSED,
@@ -109,9 +125,6 @@ class ProcessMetaTestCampaignJob implements ShouldQueue
                     'error_message' => null,
                 ]);
 
-                if ($user) {
-                    $subscriptionService->consumeMessage($user);
-                }
             } catch (\Throwable $e) {
                 $recipient->update([
                     'status' => MetaTestCampaignRecipient::STATUS_FAILED,

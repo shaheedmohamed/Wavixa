@@ -21,7 +21,7 @@
         </div>
 
         <!-- Action buttons -->
-        <div v-if="campaign" class="flex items-center gap-2">
+        <div v-if="campaign && telegramEnabled" class="flex items-center gap-2">
           <button
             v-if="campaign.status === 'draft' || campaign.status === 'paused'"
             @click="launchOrResume"
@@ -56,6 +56,8 @@
           </router-link>
         </div>
       </div>
+
+      <SubscriptionLockCard v-if="accessLoaded && !telegramEnabled" requires-business />
 
       <!-- Loading -->
       <div v-if="loading" class="py-12 flex justify-center">
@@ -218,7 +220,7 @@
                   </button>
                   <button
                     type="submit"
-                    :disabled="isSaving || !editForm.message"
+                    :disabled="!telegramEnabled || isSaving || !editForm.message"
                     class="px-4 py-2 bg-[#229ED9] hover:bg-[#1c8ec4] disabled:opacity-50 text-white text-xs font-black rounded-xl"
                   >
                     {{ isSaving ? 'جاري الحفظ...' : 'حفظ' }}
@@ -244,13 +246,16 @@ import { ref, computed, onMounted, onUnmounted } from 'vue';
 import { useRoute } from 'vue-router';
 import DashboardLayout from '@/layouts/DashboardLayout.vue';
 import api from '@/services/api';
+import SubscriptionLockCard from '@/components/SubscriptionLockCard.vue';
+import { usePlatformAccess } from '@/composables/usePlatformAccess';
 
 export default {
   name: 'TelegramCampaignShow',
-  components: { DashboardLayout },
+  components: { DashboardLayout, SubscriptionLockCard },
   setup() {
     const route = useRoute();
     const campaignId = route.params.id;
+    const { telegramEnabled, loaded: accessLoaded, loadPlatformAccess } = usePlatformAccess();
     const campaign = ref(null);
     const recipients = ref([]);
     const filterStatus = ref('all');
@@ -319,6 +324,8 @@ export default {
     };
 
     const saveEdit = async () => {
+      if (!telegramEnabled.value) return;
+
       try {
         isSaving.value = true;
         const res = await api.put(`/telegram/campaigns/${campaignId}`, {
@@ -340,6 +347,8 @@ export default {
     };
 
     const launchOrResume = async () => {
+      if (!telegramEnabled.value) return;
+
       try {
         const endpoint = campaign.value.status === 'draft' ? 'launch' : 'resume';
         await api.post(`/telegram/campaigns/${campaignId}/${endpoint}`);
@@ -351,6 +360,8 @@ export default {
     };
 
     const pauseCampaign = async () => {
+      if (!telegramEnabled.value) return;
+
       try {
         await api.post(`/telegram/campaigns/${campaignId}/pause`);
         await loadCampaign();
@@ -360,6 +371,8 @@ export default {
     };
 
     const resendFailed = async () => {
+      if (!telegramEnabled.value) return;
+
       try {
         await api.post(`/telegram/campaigns/${campaignId}/resend-failed`);
         await loadCampaign();
@@ -426,6 +439,7 @@ export default {
     };
 
     onMounted(async () => {
+      loadPlatformAccess();
       loading.value = true;
       await loadCampaign();
       await loadRecipients();
@@ -445,6 +459,8 @@ export default {
     });
 
     return {
+      telegramEnabled,
+      accessLoaded,
       campaign,
       recipients,
       filterStatus,

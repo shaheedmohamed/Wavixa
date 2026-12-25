@@ -38,10 +38,10 @@
           </div>
           <div>
             <div class="flex items-center gap-2">
-              <h4 class="text-sm font-black text-gray-900">{{ isRTL ? 'توثيق رسمي من ميتا (Meta Cloud API) — واتساب ضد الحظر 100%' : 'Official Meta Verification — 100% Anti-Ban WhatsApp' }}</h4>
+              <h4 class="text-sm font-black text-gray-900">{{ isRTL ? 'الربط الرسمي عبر Meta Cloud API' : 'Official Meta Cloud API Integration' }}</h4>
               <span class="text-[10px] font-black bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded-full">{{ isRTL ? 'حالة نشطة ومحمية' : 'Protected' }}</span>
             </div>
-            <p class="text-xs text-gray-500 mt-0.5">{{ isRTL ? 'رقمك مربوط وموثق عبر تقنيات Meta الرسمية لمنع الحظر وإرسال الرسائل بموثوقية تامة.' : 'Your number is officially connected and Meta-verified for 100% anti-ban security.' }}</p>
+            <p class="text-xs text-gray-500 mt-0.5">{{ isRTL ? 'رقمك مربوط عبر تقنيات Meta الرسمية لتشغيل قناة WhatsApp Business موثوقة ومتوافقة.' : 'Your number is connected through official Meta technologies for a reliable, policy-aligned WhatsApp Business channel.' }}</p>
           </div>
         </div>
       </div>

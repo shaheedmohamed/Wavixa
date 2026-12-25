@@ -340,6 +340,19 @@ class TelegramController extends Controller
         ]);
     }
 
+    public function getMessages(Request $request)
+    {
+        $messages = TelegramMessage::where('user_id', Auth::id())
+            ->with('session:id,phone_number,bot_username,first_name')
+            ->latest('id')
+            ->paginate(min((int) $request->query('per_page', 25), 100));
+
+        return response()->json([
+            'success' => true,
+            'data' => $messages,
+        ]);
+    }
+
     /**
      * Dashboard Stats
      */

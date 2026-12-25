@@ -6,6 +6,8 @@
         <router-link to="/messenger/campaigns" class="text-xs font-bold text-gray-500 hover:text-[#0084FF]">← العودة للحملات</router-link>
       </div>
 
+      <SubscriptionLockCard v-if="accessLoaded && !hasPlatformAccess" />
+
       <div class="bg-white rounded-3xl border border-gray-100 shadow-sm p-6 sm:p-8 space-y-6">
         <div class="space-y-2">
           <label class="block text-xs font-black text-gray-700 uppercase">اسم الحملة</label>
@@ -60,10 +62,10 @@
         <div v-if="error" class="p-4 bg-red-50 border border-red-100 rounded-2xl text-xs font-bold text-red-700">{{ error }}</div>
 
         <div class="pt-4 border-t border-gray-100 flex items-center justify-between">
-          <button type="button" @click="validateRecipients" :disabled="validating" class="px-6 py-3 bg-gray-100 hover:bg-gray-200 text-gray-700 text-xs font-black rounded-2xl transition-all">
+          <button type="button" @click="validateRecipients" :disabled="!hasPlatformAccess || validating" class="px-6 py-3 bg-gray-100 hover:bg-gray-200 text-gray-700 text-xs font-black rounded-2xl transition-all">
             {{ validating ? 'جاري التحقق...' : 'التحقق من المستلمين' }}
           </button>
-          <button type="button" @click="saveCampaign" :disabled="isSaving || !form.page_id" class="px-8 py-3 bg-[#0084FF] hover:bg-[#0073E6] disabled:opacity-50 text-white text-xs font-black rounded-2xl transition-all shadow-md">
+          <button type="button" @click="saveCampaign" :disabled="!hasPlatformAccess || isSaving || !form.page_id" class="px-8 py-3 bg-[#0084FF] hover:bg-[#0073E6] disabled:opacity-50 text-white text-xs font-black rounded-2xl transition-all shadow-md">
             {{ isSaving ? 'جاري الحفظ...' : 'حفظ وإطلاق' }}
           </button>
         </div>
@@ -76,12 +78,14 @@
 import { ref, reactive, onMounted, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import DashboardLayout from '@/layouts/DashboardLayout.vue';
+import SubscriptionLockCard from '@/components/SubscriptionLockCard.vue';
+import { usePlatformAccess } from '@/composables/usePlatformAccess';
 import api from '@/services/api';
 import { t } from '@/i18n';
 
 export default {
   name: 'MessengerCampaignCreate',
-  components: { DashboardLayout },
+  components: { DashboardLayout, SubscriptionLockCard },
   setup() {
     const router = useRouter();
     const pages = ref([]);
@@ -95,6 +99,7 @@ export default {
     const validating = ref(false);
     const error = ref('');
     const campaignId = ref(null);
+    const { hasPlatformAccess, loaded: accessLoaded, loadPlatformAccess } = usePlatformAccess();
 
     const loadPages = async () => {
       try {
@@ -128,6 +133,7 @@ export default {
     };
 
     const validateRecipients = async () => {
+      if (!hasPlatformAccess.value) return;
       try {
         validating.value = true;
         error.value = '';
@@ -147,6 +153,7 @@ export default {
     watch([sendToAll, () => form.page_id], loadFollowersCount);
 
     const saveCampaign = async () => {
+      if (!hasPlatformAccess.value) return;
       try {
         isSaving.value = true;
         error.value = '';
@@ -168,9 +175,9 @@ export default {
       }
     };
 
-    onMounted(loadPages);
+    onMounted(() => { loadPlatformAccess(); loadPages(); });
 
-    return { pages, recipientsInput, sendToAll, followersCount, loadingFollowers, form, validation, isSaving, validating, error, validateRecipients, saveCampaign, t };
+    return { pages, recipientsInput, sendToAll, followersCount, loadingFollowers, form, validation, isSaving, validating, error, hasPlatformAccess, accessLoaded, validateRecipients, saveCampaign, t };
   },
 };
 </script>

@@ -9,6 +9,7 @@ use App\Modules\MetaTest\Models\MetaTestPhoneNumber;
 use App\Modules\MetaTest\Models\MetaTestTemplate;
 use App\Modules\MetaTest\Models\MetaTestWaba;
 use App\Services\PhoneNormalizer;
+use App\Services\SubscriptionService;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 
@@ -44,7 +45,53 @@ class MetaTestMessagingService
      */
     protected function assertSendAllowed(MetaTestPhoneNumber $phone): void
     {
+        $user = $phone->user;
+        if ($user) {
+            $subscriptions = app(SubscriptionService::class);
+            if (!$subscriptions->hasPlatformAccess($user)) {
+                throw new MetaTestApiException('This operation requires an active Wavixa subscription.', 403);
+            }
+            if (!$subscriptions->isMetaPhoneNumberAllowed($user, (int) $phone->id)) {
+                throw new MetaTestApiException('This Meta number exceeds the limit of your current plan.', 403);
+            }
+        }
+
         $phone->waba?->assertCanSend();
+    }
+
+    /**
+     * Perform a billable Meta send while charging the user's independent
+     * message wallet exactly once. The wallet is debited before calling Meta
+     * so an exhausted balance cannot send; if Meta rejects the request the
+     * debit is refunded immediately.
+     */
+    protected function billableRequest(MetaTestPhoneNumber $phone, string $method, string $path, array $payload = [], ?string $bearerToken = null): array
+    {
+        $user = $phone->user;
+        $subscriptions = app(SubscriptionService::class);
+
+        if ($user) {
+            $remaining = $subscriptions->consumeMessage($user);
+            if ($remaining === null) {
+                $subscriptions->sendLowBalanceNotification($user);
+                throw new MetaTestApiException('No remaining Meta message balance. Please recharge your message balance.', 403);
+            }
+        }
+
+        try {
+            $result = $this->client->request($method, $path, $payload, $bearerToken);
+
+            if ($user && $remaining === 0) {
+                $subscriptions->sendLowBalanceNotification($user);
+            }
+
+            return $result;
+        } catch (\Throwable $e) {
+            if ($user) {
+                $subscriptions->refundMessage($user);
+            }
+            throw $e;
+        }
     }
 
     /**
@@ -78,7 +125,7 @@ class MetaTestMessagingService
             $payload['context'] = ['message_id' => $replyTo->meta_message_id];
         }
 
-        $result = $this->client->request(
+        $result = $this->billableRequest($phone,
             'POST',
             "/{$phone->meta_phone_number_id}/messages",
             $payload,
@@ -159,7 +206,7 @@ class MetaTestMessagingService
             $interactive['footer'] = ['text' => mb_substr((string) $spec['footer'], 0, 60)];
         }
 
-        $result = $this->client->request(
+        $result = $this->billableRequest($phone,
             'POST',
             "/{$phone->meta_phone_number_id}/messages",
             [
@@ -227,7 +274,7 @@ class MetaTestMessagingService
             $payload['template']['components'] = $components;
         }
 
-        $result = $this->client->request(
+        $result = $this->billableRequest($phone,
             'POST',
             "/{$phone->meta_phone_number_id}/messages",
             $payload,
@@ -318,7 +365,7 @@ class MetaTestMessagingService
             $payload['context'] = ['message_id' => $replyTo->meta_message_id];
         }
 
-        $result = $this->client->request(
+        $result = $this->billableRequest($phone,
             'POST',
             "/{$phone->meta_phone_number_id}/messages",
             $payload,
@@ -376,7 +423,7 @@ class MetaTestMessagingService
             $payload['context'] = ['message_id' => $replyTo->meta_message_id];
         }
 
-        $result = $this->client->request(
+        $result = $this->billableRequest($phone,
             'POST',
             "/{$phone->meta_phone_number_id}/messages",
             $payload,
@@ -456,7 +503,7 @@ class MetaTestMessagingService
             ->where('reply_to_id', $target->id)
             ->delete();
 
-        $result = $this->client->request(
+        $result = $this->billableRequest($phone,
             'POST',
             "/{$phone->meta_phone_number_id}/messages",
             [

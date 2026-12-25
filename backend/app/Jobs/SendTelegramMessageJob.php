@@ -42,12 +42,22 @@ class SendTelegramMessageJob implements ShouldQueue
         }
 
         $user = $message->user;
-        if ($user && $subscriptionService->isOutOfCredits($user)) {
-            $message->update([
-                'status' => 'failed',
-                'error_message' => 'Out of message credits',
-            ]);
-            return;
+        if ($user) {
+            if (!$subscriptionService->hasPlatformAccess($user) || !$subscriptionService->allowsTelegram($user)) {
+                $message->update([
+                    'status' => 'failed',
+                    'error_message' => 'Telegram requires an active Meta Business subscription',
+                ]);
+                return;
+            }
+
+            if ($subscriptionService->isOutOfCredits($user)) {
+                $message->update([
+                    'status' => 'failed',
+                    'error_message' => 'Out of message credits',
+                ]);
+                return;
+            }
         }
 
         $options = [

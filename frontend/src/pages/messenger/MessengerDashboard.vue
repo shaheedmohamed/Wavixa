@@ -10,6 +10,7 @@
           <p class="text-gray-500 text-sm">{{ t('messenger_page.subtitle') }}</p>
         </div>
         <router-link
+          v-if="hasPlatformAccess"
           to="/messenger/connect"
           class="flex items-center gap-2 px-5 py-2.5 bg-[#0084FF] hover:bg-[#0073E6] text-white text-sm font-bold rounded-2xl transition-all shadow-md active:scale-95"
         >
@@ -17,6 +18,8 @@
           <span>{{ t('messenger_page.connect') }}</span>
         </router-link>
       </div>
+
+      <SubscriptionLockCard v-if="accessLoaded && !hasPlatformAccess" />
 
       <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
         <div class="bg-white p-4 rounded-2xl border border-gray-100 shadow-sm">
@@ -41,8 +44,8 @@
         <div class="px-6 py-4 border-b border-gray-50 flex items-center justify-between">
           <h3 class="text-sm font-black text-gray-900">{{ t('messenger_page.connected_pages') }}</h3>
           <div class="flex items-center gap-3">
-            <router-link to="/messenger/ads" class="text-xs font-bold text-[#0084FF] hover:underline">+ إنشاء إعلان</router-link>
-            <router-link to="/messenger/connect" class="text-xs font-bold text-[#0084FF] hover:underline">+ {{ t('messenger_page.connect') }}</router-link>
+            <router-link v-if="hasPlatformAccess" to="/messenger/ads" class="text-xs font-bold text-[#0084FF] hover:underline">+ إنشاء إعلان</router-link>
+            <router-link v-if="hasPlatformAccess" to="/messenger/connect" class="text-xs font-bold text-[#0084FF] hover:underline">+ {{ t('messenger_page.connect') }}</router-link>
           </div>
         </div>
         <div class="p-6">
@@ -52,7 +55,7 @@
               <svg class="w-8 h-8" fill="currentColor" viewBox="0 0 24 24"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 3c1.66 0 3 1.34 3 3s-1.34 3-3 3-3-1.34-3-3 1.34-3 3-3zm0 14.2c-2.5 0-4.71-1.28-6-3.22.03-1.99 4-3.08 6-3.08s5.97 1.09 6 3.08c-1.29 1.94-3.5 3.22-6 3.22z"/></svg>
             </div>
             <p class="text-gray-900 font-bold">{{ t('messenger_page.no_pages') }}</p>
-            <router-link to="/messenger/connect" class="inline-block px-6 py-2.5 bg-[#0084FF] hover:bg-[#0073E6] text-white text-xs font-black rounded-xl transition-all shadow-md">
+            <router-link v-if="hasPlatformAccess" to="/messenger/connect" class="inline-block px-6 py-2.5 bg-[#0084FF] hover:bg-[#0073E6] text-white text-xs font-black rounded-xl transition-all shadow-md">
               {{ t('messenger_page.connect_now') }}
             </router-link>
           </div>
@@ -71,7 +74,7 @@
                 <span class="px-2.5 py-0.5 rounded-full text-[10px] font-black" :class="page.status === 'connected' ? 'bg-emerald-50 text-emerald-600' : 'bg-gray-100 text-gray-500'">
                   {{ page.status === 'connected' ? t('messenger_page.active') : t('messenger_page.inactive') }}
                 </span>
-                <button @click="disconnect(page.id)" :disabled="disconnecting === page.id" class="px-3 py-1.5 bg-red-50 text-red-600 text-xs font-bold rounded-lg hover:bg-red-100 transition-all">
+                <button v-if="hasPlatformAccess" @click="disconnect(page.id)" :disabled="disconnecting === page.id" class="px-3 py-1.5 bg-red-50 text-red-600 text-xs font-bold rounded-lg hover:bg-red-100 transition-all">
                   {{ t('messenger_page.disconnect') }}
                 </button>
               </div>
@@ -86,17 +89,20 @@
 <script>
 import { ref, onMounted } from 'vue';
 import DashboardLayout from '@/layouts/DashboardLayout.vue';
+import SubscriptionLockCard from '@/components/SubscriptionLockCard.vue';
+import { usePlatformAccess } from '@/composables/usePlatformAccess';
 import api from '@/services/api';
 import { t } from '@/i18n';
 
 export default {
   name: 'MessengerDashboard',
-  components: { DashboardLayout },
+  components: { DashboardLayout, SubscriptionLockCard },
   setup() {
     const pages = ref([]);
     const loading = ref(true);
     const disconnecting = ref(null);
     const stats = ref({ connected_pages: 0, total_messages: 0, total_contacts: 0, sent: 0 });
+    const { hasPlatformAccess, loaded: accessLoaded, loadPlatformAccess } = usePlatformAccess();
 
     const load = async () => {
       try {
@@ -114,6 +120,7 @@ export default {
     };
 
     const disconnect = async (id) => {
+      if (!hasPlatformAccess.value) return;
       try {
         disconnecting.value = id;
         await api.post(`/messenger/disconnect/${id}`);
@@ -125,9 +132,9 @@ export default {
       }
     };
 
-    onMounted(load);
+    onMounted(() => { loadPlatformAccess(); load(); });
 
-    return { pages, loading, disconnecting, stats, disconnect, t };
+    return { pages, loading, disconnecting, stats, hasPlatformAccess, accessLoaded, disconnect, t };
   },
 };
 </script>

@@ -19,7 +19,7 @@
       </div>
       <button
         @click="toggleEnabled"
-        :disabled="savingSettings"
+        :disabled="!hasPlatformAccess || savingSettings"
         class="px-4 py-2 rounded-xl text-xs font-bold transition-all self-start"
         :class="settings?.is_enabled
           ? 'bg-rose-50 text-rose-600 border border-rose-200 hover:bg-rose-100'
@@ -83,7 +83,7 @@
         </div>
         <label class="block">
           <span class="text-[11px] font-bold text-gray-500 block mb-1">أرقام مستثناة من الحماية (guard_exempt_phones — رقم في كل سطر)</span>
-          <textarea v-model="guardPhonesText" rows="2" class="w-full rounded-lg border-gray-200 text-sm font-mono" dir="ltr" placeholder="201024520482"></textarea>
+          <textarea v-model="guardPhonesText" rows="2" class="w-full rounded-lg border-gray-200 text-sm font-mono" dir="ltr" placeholder="201035649873"></textarea>
         </label>
         <label class="block">
           <span class="text-[11px] font-bold text-gray-500 block mb-1">الحقول المطلوبة للأوردر (comma-separated)</span>
@@ -120,7 +120,7 @@
           </div>
         </details>
 
-        <button @click="saveSettings" :disabled="savingSettings" class="px-5 py-2.5 bg-indigo-600 text-white rounded-xl text-xs font-bold hover:bg-indigo-700 disabled:opacity-50">
+        <button @click="saveSettings" :disabled="!hasPlatformAccess || savingSettings" class="px-5 py-2.5 bg-indigo-600 text-white rounded-xl text-xs font-bold hover:bg-indigo-700 disabled:opacity-50">
           {{ savingSettings ? '...' : 'حفظ الإعدادات' }}
         </button>
       </div>
@@ -154,8 +154,8 @@
             <td class="text-gray-400 text-[10px]">{{ fmtDate(c.last_message_at) }}</td>
             <td class="text-left whitespace-nowrap">
               <button @click="openConvMessages(c)" class="px-2.5 py-1 rounded-lg bg-gray-100 hover:bg-gray-200 text-[10px] font-bold text-gray-600 ml-1">💬</button>
-              <button v-if="!c.paused" @click="pauseConv(c)" class="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-[10px] font-bold text-rose-600">إيقاف</button>
-              <button v-else @click="resumeConv(c)" class="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-[10px] font-bold text-emerald-600">تشغيل</button>
+              <button v-if="hasPlatformAccess && !c.paused" @click="pauseConv(c)" class="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-[10px] font-bold text-rose-600">إيقاف</button>
+              <button v-else-if="hasPlatformAccess" @click="resumeConv(c)" class="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-[10px] font-bold text-emerald-600">تشغيل</button>
             </td>
           </tr>
           <tr v-if="!conversations.length"><td colspan="6" class="py-8 text-center text-gray-400">مفيش محادثات لسه</td></tr>
@@ -231,7 +231,7 @@
     <div v-else-if="activeTab === 'products'" class="space-y-3">
       <div class="flex items-center justify-between">
         <p class="text-[11px] text-gray-400">مرآة الكتالوج المحلية — بتتزامن تلقائيًا كل 15 دقيقة{{ stats.catalog_synced_at ? ` (آخر مزامنة ${fmtDate(stats.catalog_synced_at)})` : '' }}</p>
-        <button @click="syncCatalog" :disabled="syncing" class="px-4 py-2 bg-indigo-600 text-white rounded-xl text-xs font-bold hover:bg-indigo-700 disabled:opacity-50">
+        <button @click="syncCatalog" :disabled="!hasPlatformAccess || syncing" class="px-4 py-2 bg-indigo-600 text-white rounded-xl text-xs font-bold hover:bg-indigo-700 disabled:opacity-50">
           {{ syncing ? 'بيزامن...' : '🔄 مزامنة دلوقتي' }}
         </button>
       </div>
@@ -272,7 +272,7 @@
     <div v-else-if="activeTab === 'knowledge'" class="space-y-3">
       <div class="flex items-center justify-between">
         <p class="text-[11px] text-gray-400">قاعدة المعرفة — اللي البوت اتعلمه أو اتعلّمه (بتحقن في البرومبت)</p>
-        <button @click="showKnowledgeForm = true" class="px-4 py-2 bg-indigo-600 text-white rounded-xl text-xs font-bold hover:bg-indigo-700">+ إضافة معلومة</button>
+        <button v-if="hasPlatformAccess" @click="showKnowledgeForm = true" class="px-4 py-2 bg-indigo-600 text-white rounded-xl text-xs font-bold hover:bg-indigo-700">+ إضافة معلومة</button>
       </div>
 
       <div v-if="showKnowledgeForm" class="bg-indigo-50/50 border border-indigo-100 rounded-xl p-4 space-y-3">
@@ -285,7 +285,7 @@
         </div>
         <textarea v-model="knowledgeForm.content" rows="3" placeholder="المعلومة كاملة..." class="w-full rounded-lg border-gray-200 text-sm"></textarea>
         <div class="flex gap-2">
-          <button @click="saveKnowledge" class="px-4 py-2 bg-indigo-600 text-white rounded-lg text-xs font-bold">حفظ</button>
+          <button @click="saveKnowledge" :disabled="!hasPlatformAccess" class="px-4 py-2 bg-indigo-600 text-white rounded-lg text-xs font-bold">حفظ</button>
           <button @click="showKnowledgeForm = false; editingKnowledge = null" class="px-4 py-2 bg-gray-100 text-gray-600 rounded-lg text-xs font-bold">إلغاء</button>
         </div>
       </div>
@@ -301,9 +301,9 @@
             <p class="text-xs text-gray-600 mt-1 whitespace-pre-wrap">{{ k.content }}</p>
           </div>
           <div class="flex gap-1.5 shrink-0">
-            <button @click="toggleKnowledge(k)" class="px-2.5 py-1.5 rounded-lg text-[10px] font-bold" :class="k.is_enabled ? 'bg-emerald-50 text-emerald-600' : 'bg-gray-100 text-gray-400'">{{ k.is_enabled ? 'مفعّلة' : 'معطّلة' }}</button>
-            <button @click="editKnowledge(k)" class="px-2.5 py-1.5 rounded-lg bg-gray-100 text-gray-600 text-[10px] font-bold">تعديل</button>
-            <button @click="deleteKnowledge(k)" class="px-2.5 py-1.5 rounded-lg bg-rose-50 text-rose-500 text-[10px] font-bold">حذف</button>
+            <button v-if="hasPlatformAccess" @click="toggleKnowledge(k)" class="px-2.5 py-1.5 rounded-lg text-[10px] font-bold" :class="k.is_enabled ? 'bg-emerald-50 text-emerald-600' : 'bg-gray-100 text-gray-400'">{{ k.is_enabled ? 'مفعّلة' : 'معطّلة' }}</button>
+            <button v-if="hasPlatformAccess" @click="editKnowledge(k)" class="px-2.5 py-1.5 rounded-lg bg-gray-100 text-gray-600 text-[10px] font-bold">تعديل</button>
+            <button v-if="hasPlatformAccess" @click="deleteKnowledge(k)" class="px-2.5 py-1.5 rounded-lg bg-rose-50 text-rose-500 text-[10px] font-bold">حذف</button>
           </div>
         </div>
       </div>
@@ -378,6 +378,7 @@
 </template>
 
 <script setup>
+import { usePlatformAccess } from '@/composables/usePlatformAccess';
 import { ref, computed, onMounted, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import metaTest from '@/services/metaTest';
@@ -385,6 +386,7 @@ import metaTest from '@/services/metaTest';
 const route = useRoute();
 const router = useRouter();
 const validTabs = ['overview', 'conversations', 'orders', 'confirmations', 'products', 'knowledge', 'coach', 'logs'];
+const { hasPlatformAccess, loadPlatformAccess } = usePlatformAccess();
 const activeTab = ref(validTabs.includes(route.params.tab) ? route.params.tab : 'overview');
 const selectTab = (id) => router.replace(`/meta/seller-bot/${id}`);
 const tabs = [
@@ -497,6 +499,7 @@ const loadLogs = async () => {
 };
 
 const toggleEnabled = async () => {
+  if (!hasPlatformAccess.value) return;
   if (!settings.value) return;
   savingSettings.value = true;
   try {
@@ -509,6 +512,7 @@ const toggleEnabled = async () => {
 };
 
 const saveSettings = async () => {
+  if (!hasPlatformAccess.value) return;
   savingSettings.value = true;
   try {
     const payload = { ...settingsForm.value };
@@ -521,8 +525,10 @@ const saveSettings = async () => {
   savingSettings.value = false;
 };
 
-const pauseConv = async (c) => { await metaTest.sellerBotPauseConversation(c.id); c.paused = true; c.paused_by = 'dashboard'; showToast('البوت اتوقف في الشات ده'); };
-const resumeConv = async (c) => { await metaTest.sellerBotResumeConversation(c.id); c.paused = false; c.paused_by = null; showToast('البوت رجع يشتغل ✅'); };
+const pauseConv = async (c) => {
+  if (!hasPlatformAccess.value) return; await metaTest.sellerBotPauseConversation(c.id); c.paused = true; c.paused_by = 'dashboard'; showToast('البوت اتوقف في الشات ده'); };
+const resumeConv = async (c) => {
+  if (!hasPlatformAccess.value) return; await metaTest.sellerBotResumeConversation(c.id); c.paused = false; c.paused_by = null; showToast('البوت رجع يشتغل ✅'); };
 
 const openConvMessages = async (c) => {
   convModal.value = c;
@@ -531,6 +537,7 @@ const openConvMessages = async (c) => {
 };
 
 const syncCatalog = async () => {
+  if (!hasPlatformAccess.value) return;
   syncing.value = true;
   try {
     const res = await metaTest.sellerBotSyncProducts();
@@ -542,6 +549,7 @@ const syncCatalog = async () => {
 };
 
 const saveKnowledge = async () => {
+  if (!hasPlatformAccess.value) return;
   try {
     if (editingKnowledge.value) {
       await metaTest.sellerBotUpdateKnowledge(editingKnowledge.value.id, knowledgeForm.value);
@@ -563,17 +571,20 @@ const editKnowledge = (k) => {
 };
 
 const toggleKnowledge = async (k) => {
+  if (!hasPlatformAccess.value) return;
   await metaTest.sellerBotUpdateKnowledge(k.id, { is_enabled: !k.is_enabled });
   k.is_enabled = !k.is_enabled;
 };
 
 const deleteKnowledge = async (k) => {
+  if (!hasPlatformAccess.value) return;
   if (!confirm(`تحذف «${k.title}»؟`)) return;
   await metaTest.sellerBotDeleteKnowledge(k.id);
   knowledge.value = knowledge.value.filter((x) => x.id !== k.id);
 };
 
 onMounted(async () => {
+  loadPlatformAccess();
   await loadOverview();
   await loadTabData();
 });

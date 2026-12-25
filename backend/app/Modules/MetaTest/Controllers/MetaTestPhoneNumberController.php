@@ -7,6 +7,7 @@ use App\Modules\MetaTest\Models\MetaTestConnection;
 use App\Modules\MetaTest\Models\MetaTestPhoneNumber;
 use App\Modules\MetaTest\Models\MetaTestWaba;
 use App\Modules\MetaTest\Services\MetaTestConnectionManager;
+use App\Services\SubscriptionService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -89,6 +90,17 @@ class MetaTestPhoneNumberController extends Controller
             return response()->json(['success' => false, 'message' => 'No connected Meta account.'], 404);
         }
 
+        $subscriptions = app(SubscriptionService::class);
+        $existingCount = MetaTestPhoneNumber::where('user_id', Auth::id())->count();
+        if ($existingCount >= $subscriptions->metaNumberLimit(Auth::user())) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Your current plan does not allow adding more Meta numbers. Please upgrade your subscription.',
+                'meta_numbers_limit' => $subscriptions->metaNumberLimit(Auth::user()),
+                'current_numbers' => $existingCount,
+            ], 403);
+        }
+
         try {
             $manager = new MetaTestConnectionManager(Auth::id());
             $result = $manager->addPhoneNumber(
@@ -137,6 +149,13 @@ class MetaTestPhoneNumberController extends Controller
             ->where('user_id', Auth::id())
             ->firstOrFail();
 
+        if (!app(SubscriptionService::class)->isMetaPhoneNumberAllowed(Auth::user(), (int) $phone->id)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'This number exceeds the limit of your current plan. Please upgrade your subscription.',
+            ], 403);
+        }
+
         $connection = MetaTestConnection::where('user_id', Auth::id())
             ->where('status', MetaTestConnection::STATUS_CONNECTED)
             ->firstOrFail();
@@ -183,6 +202,13 @@ class MetaTestPhoneNumberController extends Controller
         $phone = MetaTestPhoneNumber::where('id', $id)
             ->where('user_id', Auth::id())
             ->firstOrFail();
+
+        if (!app(SubscriptionService::class)->isMetaPhoneNumberAllowed(Auth::user(), (int) $phone->id)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'This number exceeds the limit of your current plan. Please upgrade your subscription.',
+            ], 403);
+        }
 
         $connection = MetaTestConnection::where('user_id', Auth::id())
             ->where('status', MetaTestConnection::STATUS_CONNECTED)
@@ -270,6 +296,13 @@ class MetaTestPhoneNumberController extends Controller
                 'success' => false,
                 'message' => 'No connected Meta account.',
             ], 404);
+        }
+
+        if (!app(SubscriptionService::class)->isMetaPhoneNumberAllowed(Auth::user(), (int) $phone->id)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'This number exceeds the limit of your current plan. Please upgrade your subscription.',
+            ], 403);
         }
 
         try {

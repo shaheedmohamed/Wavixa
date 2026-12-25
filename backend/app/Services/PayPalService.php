@@ -84,7 +84,7 @@ class PayPalService
             'purchase_units' => [
                 [
                     'reference_id' => 'plan_' . $plan->id . '_user_' . $userId,
-                    'description' => $plan->name . ' - ' . number_format($plan->messages_limit) . ' messages',
+                    'description' => $plan->name . ' platform subscription - ' . (int) $plan->meta_numbers_limit . ' Meta numbers',
                     'amount' => [
                         'currency_code' => $this->currency,
                         'value' => number_format($plan->price, 2, '.', ''),
@@ -99,7 +99,7 @@ class PayPalService
                     'invoice_id' => 'wavixa_' . uniqid(),
                     'items' => [
                         [
-                            'name' => $plan->name . ' Message Credits',
+                            'name' => $plan->name . ' Platform Subscription',
                             'quantity' => '1',
                             'unit_amount' => [
                                 'currency_code' => $this->currency,

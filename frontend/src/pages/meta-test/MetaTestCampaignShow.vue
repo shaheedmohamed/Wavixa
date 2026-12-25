@@ -18,12 +18,12 @@
         </span>
         <div class="ml-auto space-x-2">
           <button
-            v-if="['draft', 'paused'].includes(campaign.status)"
+            v-if="hasPlatformAccess && ['draft', 'paused'].includes(campaign.status)"
             @click="launch"
             class="px-3 py-1.5 bg-green-600 text-white text-sm font-bold rounded-xl hover:bg-green-700"
           >{{ t('meta.campaign_show.launch') }}</button>
           <button
-            v-if="campaign.status === 'running'"
+            v-if="hasPlatformAccess && campaign.status === 'running'"
             @click="pause"
             class="px-3 py-1.5 bg-yellow-500 text-white text-sm font-bold rounded-xl hover:bg-yellow-600"
           >{{ t('meta.campaign_show.pause') }}</button>
@@ -89,10 +89,12 @@ import { ref, onMounted, onUnmounted } from 'vue';
 import { useRoute } from 'vue-router';
 import metaTest from '@/services/metaTest';
 import { t } from '@/i18n';
+import { usePlatformAccess } from '@/composables/usePlatformAccess';
 
 const route = useRoute();
 const loading = ref(true);
 const error = ref(null);
+const { hasPlatformAccess, loadPlatformAccess } = usePlatformAccess();
 const campaign = ref(null);
 const recipients = ref([]);
 const pagination = ref(null);
@@ -132,6 +134,8 @@ async function loadRecipients(page) {
 }
 
 async function launch() {
+  if (!hasPlatformAccess.value) return;
+
   try {
     await metaTest.launchCampaign(campaign.value.id);
     await load();
@@ -141,6 +145,8 @@ async function launch() {
 }
 
 async function pause() {
+  if (!hasPlatformAccess.value) return;
+
   try {
     await metaTest.pauseCampaign(campaign.value.id);
     await load();
@@ -150,6 +156,7 @@ async function pause() {
 }
 
 onMounted(() => {
+  loadPlatformAccess();
   load();
   poller = setInterval(() => {
     if (campaign.value?.status === 'running') {

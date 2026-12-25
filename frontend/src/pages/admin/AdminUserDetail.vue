@@ -197,12 +197,12 @@
                     <p class="text-sm text-slate-900">{{ formatDate(user.active_subscription.starts_at) }}</p>
                   </div>
                   <div>
-                    <p class="text-[11px] font-bold text-slate-500 mb-1">حد الرسائل</p>
-                    <p class="text-sm text-slate-900">{{ user.active_subscription.messages_limit || 0 }}</p>
+                    <p class="text-[11px] font-bold text-slate-500 mb-1">حد أرقام Meta</p>
+                    <p class="text-sm text-slate-900">{{ user.active_subscription.meta_numbers_limit ?? user.active_subscription.plan?.meta_numbers_limit ?? 1 }}</p>
                   </div>
                   <div>
-                    <p class="text-[11px] font-bold text-slate-500 mb-1">الرسائل المستخدمة</p>
-                    <p class="text-sm text-slate-900">{{ user.active_subscription.messages_used || 0 }}</p>
+                    <p class="text-[11px] font-bold text-slate-500 mb-1">Telegram</p>
+                    <p class="text-sm font-bold" :class="(user.active_subscription.telegram_enabled ?? user.active_subscription.plan?.telegram_enabled) ? 'text-emerald-600' : 'text-slate-400'">{{ (user.active_subscription.telegram_enabled ?? user.active_subscription.plan?.telegram_enabled) ? 'متاح' : 'مغلق' }}</p>
                   </div>
                 </div>
               </div>

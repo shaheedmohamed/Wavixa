@@ -18,7 +18,11 @@ class AdminAlertService
     {
         $title = 'فشل إرسال رسالة واتساب';
         $body = "الرسالة #{$messageId} للرقم {$to} فشلت:\n{$error}";
-        $this->send($title, $body, 'msg-fail');
+        $this->send($title, $body, 'msg-fail', [
+            'message_id' => (string) $messageId,
+            'to' => $to,
+            'error' => $error,
+        ]);
     }
 
     /**
@@ -29,7 +33,10 @@ class AdminAlertService
     {
         $title = 'انقطاع جهاز واتساب';
         $body = "الجلسة #{$sessionId}" . ($phone ? " ({$phone})" : '') . " انقطعت.\nالسبب: {$reason}";
-        $this->send($title, $body, 'session-disconnect');
+        $this->send($title, $body, 'session-disconnect', [
+            'session_id' => (string) $sessionId,
+            'phone' => $phone ?: 'غير معروف',
+        ]);
     }
 
     /**
@@ -45,7 +52,7 @@ class AdminAlertService
     /**
      * Try to send the alert through the connected admin WhatsApp device.
      */
-    protected function send(string $title, string $body, string $type): void
+    protected function send(string $title, string $body, string $type, array $context = []): void
     {
         $number = config('services.whatsapp.admin_number');
         if (!$number) {
@@ -63,6 +70,13 @@ class AdminAlertService
             return;
         }
 
+        $to = $this->normalizePhone($number);
+        $legacyText = "*{$title}*\n\n{$body}";
+
+        if ($this->sendOfficial($to, $title, $body, $type, $context, $legacyText)) {
+            return;
+        }
+
         $session = $this->getAdminSession();
         if (!$session) {
             Log::warning('AdminAlert: no connected WhatsApp session found');
@@ -70,7 +84,6 @@ class AdminAlertService
         }
 
         $nodeUserId = $session->session_token ?? (string) $session->user_id;
-        $to = $this->normalizePhone($number);
 
         try {
             $serviceUrl = config('services.whatsapp.url', 'http://127.0.0.1:3002');
@@ -79,7 +92,7 @@ class AdminAlertService
             ])->post("{$serviceUrl}/api/whatsapp/send-message", [
                 'userId' => $nodeUserId,
                 'to' => $to,
-                'message' => "*{$title}*\n\n{$body}",
+                'message' => $legacyText,
             ]);
 
             if (!$response->successful() || !($response->json()['success'] ?? false)) {
@@ -87,6 +100,39 @@ class AdminAlertService
             }
         } catch (Throwable $e) {
             Log::error('AdminAlert: exception while sending alert', ['error' => $e->getMessage()]);
+        }
+    }
+
+    /**
+     * Try the official platform templates before using the admin-only legacy sender.
+     */
+    protected function sendOfficial(string $to, string $title, string $body, string $type, array $context, string $legacyText): bool
+    {
+        try {
+            return match ($type) {
+                'msg-fail' => SystemWhatsAppService::sendDeliveryFailureAlert(
+                    $to,
+                    $context['message_id'] ?? 'غير معروف',
+                    $context['to'] ?? 'غير معروف',
+                    $context['error'] ?? $body,
+                    $legacyText
+                ),
+                'session-disconnect' => SystemMetaWhatsAppService::sendDeviceDisconnectedNotice(
+                    $to,
+                    'Wavixa Admin',
+                    $context['phone'] ?? 'غير معروف'
+                ),
+                'exception' => SystemWhatsAppService::sendSystemIncidentAlert(
+                    $to,
+                    $title,
+                    $body,
+                    $legacyText
+                ),
+                default => false,
+            };
+        } catch (Throwable $e) {
+            Log::debug('AdminAlert: official template send failed: ' . $e->getMessage());
+            return false;
         }
     }
 

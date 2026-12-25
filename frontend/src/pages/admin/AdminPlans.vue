@@ -5,7 +5,7 @@
       <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pb-2 border-b border-slate-200/60">
         <div>
           <h1 class="text-2xl font-black text-slate-900 tracking-tight">الخطط والباقات</h1>
-          <p class="text-xs sm:text-sm text-slate-500 mt-0.5">إدارة وتعديل باقات الاشتراك الشهرية والسنوية وتحديد أسعار ورصيد الرسائل</p>
+          <p class="text-xs sm:text-sm text-slate-500 mt-0.5">إدارة باقات الاشتراك وحدود أرقام Meta وصلاحية Telegram؛ رصيد الرسائل أصبح محفظة منفصلة</p>
         </div>
         <button 
           @click="createPlan" 
@@ -25,7 +25,8 @@
                 <th class="px-5 py-3.5">#</th>
                 <th class="px-5 py-3.5">اسم الباقة</th>
                 <th class="px-5 py-3.5">الرابط التعريفي</th>
-                <th class="px-5 py-3.5">حد الرسائل</th>
+                <th class="px-5 py-3.5">أرقام Meta</th>
+                <th class="px-5 py-3.5">Telegram</th>
                 <th class="px-5 py-3.5">السعر</th>
                 <th class="px-5 py-3.5">الدورة</th>
                 <th class="px-5 py-3.5">الحالة</th>
@@ -39,7 +40,8 @@
                 <td class="px-5 py-4 text-slate-400 font-mono">{{ plan.id }}</td>
                 <td class="px-5 py-4 font-bold text-slate-900">{{ plan.name }}</td>
                 <td class="px-5 py-4 text-slate-500 font-mono text-[11px]">{{ plan.slug }}</td>
-                <td class="px-5 py-4 text-emerald-600 font-mono font-black">{{ plan.messages_limit?.toLocaleString() }}</td>
+                <td class="px-5 py-4 text-emerald-600 font-mono font-black">{{ plan.meta_numbers_limit ?? 1 }}</td>
+                <td class="px-5 py-4 font-bold" :class="plan.telegram_enabled ? 'text-emerald-600' : 'text-slate-400'">{{ plan.telegram_enabled ? 'متاح' : 'مغلق' }}</td>
                 <td class="px-5 py-4 text-slate-800 font-mono font-bold">{{ plan.price }} {{ plan.currency }}</td>
                 <td class="px-5 py-4 text-slate-600">{{ plan.interval === 'month' ? 'شهري' : (plan.interval === 'year' ? 'سنوي' : 'مرة واحدة') }}</td>
                 <td class="px-5 py-4">
@@ -81,8 +83,8 @@
             </div>
             <div class="grid grid-cols-2 gap-3">
               <div>
-                <label class="block text-slate-600 font-bold mb-1">حد الرسائل</label>
-                <input v-model.number="form.messages_limit" type="number" class="w-full px-4 py-2 bg-slate-50 border border-slate-200 rounded-xl text-slate-800 focus:outline-none focus:border-emerald-500 focus:bg-white focus:ring-2 focus:ring-emerald-100 font-mono" />
+                <label class="block text-slate-600 font-bold mb-1">حد أرقام Meta</label>
+                <input v-model.number="form.meta_numbers_limit" type="number" min="1" max="100" class="w-full px-4 py-2 bg-slate-50 border border-slate-200 rounded-xl text-slate-800 focus:outline-none focus:border-emerald-500 focus:bg-white focus:ring-2 focus:ring-emerald-100 font-mono" />
               </div>
               <div>
                 <label class="block text-slate-600 font-bold mb-1">السعر</label>
@@ -125,6 +127,9 @@
               <label class="flex items-center gap-2 text-slate-700 font-bold cursor-pointer">
                 <input v-model="form.is_popular" type="checkbox" class="w-4 h-4 rounded text-emerald-600 border-slate-300" /> الأكثر طلباً (Popular)
               </label>
+              <label class="flex items-center gap-2 text-slate-700 font-bold cursor-pointer">
+                <input v-model="form.telegram_enabled" type="checkbox" class="w-4 h-4 rounded text-emerald-600 border-slate-300" /> تفعيل Telegram
+              </label>
             </div>
           </div>
           <div class="flex justify-end gap-2.5 mt-6 pt-4 border-t border-slate-100">
@@ -150,7 +155,7 @@ export default {
     const showModal = ref(false);
     const isEditing = ref(false);
     const form = reactive({
-      id: null, name: '', slug: '', messages_limit: 0, price: 0, currency: 'USD', interval: 'month',
+      id: null, name: '', slug: '', messages_limit: 0, meta_numbers_limit: 1, telegram_enabled: false, price: 0, currency: 'USD', interval: 'month',
       is_active: true, is_free: false, is_popular: false, sort_order: 0, description: '', features: [],
     });
     const featuresText = ref('');
@@ -176,7 +181,7 @@ export default {
     };
 
     const resetForm = () => {
-      form.id = null; form.name = ''; form.slug = ''; form.messages_limit = 0; form.price = 0; form.currency = 'USD';
+      form.id = null; form.name = ''; form.slug = ''; form.messages_limit = 0; form.meta_numbers_limit = 1; form.telegram_enabled = false; form.price = 0; form.currency = 'USD';
       form.interval = 'month'; form.is_active = true; form.is_free = false; form.is_popular = false;
       form.sort_order = 0; form.description = ''; form.features = [];
       featuresText.value = '';
@@ -185,7 +190,7 @@ export default {
     const savePlan = async () => {
       try {
         const data = {
-          name: form.name, slug: form.slug || null, messages_limit: form.messages_limit, price: form.price,
+          name: form.name, slug: form.slug || null, messages_limit: form.messages_limit || 0, meta_numbers_limit: form.meta_numbers_limit || 1, telegram_enabled: form.telegram_enabled, price: form.price,
           currency: form.currency, interval: form.interval, is_active: form.is_active, is_free: form.is_free,
           is_popular: form.is_popular, sort_order: form.sort_order, description: form.description,
           features: featuresText.value.split(',').map(f => f.trim()).filter(f => f),

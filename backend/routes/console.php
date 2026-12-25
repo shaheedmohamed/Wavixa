@@ -27,5 +27,9 @@ Schedule::command('seller-bot:sync-catalog')->everyFifteenMinutes()->withoutOver
 // admin credit limits on /admin/meta-wabas stay near-real-time.
 Schedule::command('meta-test:sync-waba-billing')->hourly()->withoutOverlapping();
 
+// Platform system templates: keep approval statuses synced and retry the OTP
+// authentication template after Meta business/display-name verification is completed.
+Schedule::command('meta-test:sync-system-templates --create')->hourly()->withoutOverlapping();
+
 // Email users once when an API key is ~3 days from expiring.
 Schedule::command('api-keys:warn-expiring')->dailyAt('09:00');

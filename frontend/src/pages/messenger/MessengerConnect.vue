@@ -9,6 +9,8 @@
         <router-link to="/messenger" class="text-xs font-bold text-gray-500 hover:text-[#0084FF] transition-colors">← العودة</router-link>
       </div>
 
+      <SubscriptionLockCard v-if="accessLoaded && !hasPlatformAccess" />
+
       <div class="bg-white rounded-3xl border border-gray-100 shadow-sm p-8 space-y-8">
         <div v-if="!config.app_id" class="p-4 bg-amber-50 border border-amber-100 rounded-2xl text-amber-800 text-xs font-bold">
           لم يتم تكوين معرّف تطبيق Messenger. يرجى مراجعة إعدادات النظام.
@@ -24,7 +26,7 @@
           </div>
           <button
             @click="startOAuth"
-            :disabled="!config.app_id || isLoading"
+            :disabled="!hasPlatformAccess || !config.app_id || isLoading"
             class="px-8 py-3.5 bg-[#1877F2] hover:bg-[#166fe5] text-white text-sm font-black rounded-2xl transition-all shadow-lg shadow-blue-100 active:scale-95 disabled:opacity-50"
           >
             {{ isLoading ? 'جاري التحميل...' : 'تسجيل الدخول عبر Facebook' }}
@@ -46,6 +48,7 @@
                 v-model="selectedPages"
                 :value="page"
                 type="checkbox"
+                :disabled="!hasPlatformAccess"
                 class="w-5 h-5 rounded border-gray-300 text-[#0084FF] focus:ring-[#0084FF]"
               />
               <label :for="`page-${page.id}`" class="flex-1 cursor-pointer">
@@ -56,7 +59,7 @@
           </div>
           <button
             @click="connectPages"
-            :disabled="selectedPages.length === 0 || isLoading"
+            :disabled="!hasPlatformAccess || selectedPages.length === 0 || isLoading"
             class="w-full py-3.5 bg-[#0084FF] hover:bg-[#0073E6] disabled:opacity-50 text-white text-sm font-black rounded-2xl transition-all shadow-md active:scale-95"
           >
             {{ isLoading ? 'جاري الربط...' : `ربط ${selectedPages.length} صفحة` }}
@@ -81,12 +84,14 @@
 <script>
 import { ref, onMounted, onUnmounted } from 'vue';
 import DashboardLayout from '@/layouts/DashboardLayout.vue';
+import SubscriptionLockCard from '@/components/SubscriptionLockCard.vue';
+import { usePlatformAccess } from '@/composables/usePlatformAccess';
 import api from '@/services/api';
 import { t } from '@/i18n';
 
 export default {
   name: 'MessengerConnect',
-  components: { DashboardLayout },
+  components: { DashboardLayout, SubscriptionLockCard },
   setup() {
     const config = ref({ app_id: '', api_version: 'v21.0', scopes: [] });
     const step = ref('login');
@@ -94,6 +99,7 @@ export default {
     const availablePages = ref([]);
     const selectedPages = ref([]);
     const accessToken = ref('');
+    const { hasPlatformAccess, loaded: accessLoaded, loadPlatformAccess } = usePlatformAccess();
     let popup = null;
 
     const loadConfig = async () => {
@@ -106,6 +112,7 @@ export default {
     };
 
     const startOAuth = async () => {
+      if (!hasPlatformAccess.value) return;
       if (!config.value.app_id) return;
       try {
         isLoading.value = true;
@@ -144,6 +151,7 @@ export default {
     };
 
     const connectPages = async () => {
+      if (!hasPlatformAccess.value) return;
       try {
         isLoading.value = true;
         const pages = selectedPages.value.map(p => ({
@@ -165,6 +173,7 @@ export default {
     };
 
     onMounted(() => {
+      loadPlatformAccess();
       loadConfig();
       window.addEventListener('message', handleMessage);
     });
@@ -173,7 +182,7 @@ export default {
       window.removeEventListener('message', handleMessage);
     });
 
-    return { config, step, isLoading, availablePages, selectedPages, startOAuth, connectPages, t };
+    return { config, step, isLoading, availablePages, selectedPages, hasPlatformAccess, accessLoaded, startOAuth, connectPages, t };
   },
 };
 </script>

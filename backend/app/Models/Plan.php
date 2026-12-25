@@ -15,6 +15,8 @@ class Plan extends Model
         'slug',
         'messages_limit',
         'sessions_limit',
+        'meta_numbers_limit',
+        'telegram_enabled',
         'price',
         'currency',
         'interval',
@@ -32,6 +34,7 @@ class Plan extends Model
         'is_active' => 'boolean',
         'is_free' => 'boolean',
         'is_popular' => 'boolean',
+        'telegram_enabled' => 'boolean',
         'features' => 'array',
         'metadata' => 'array',
     ];

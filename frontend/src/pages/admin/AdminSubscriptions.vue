@@ -5,7 +5,7 @@
       <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pb-2 border-b border-slate-200/60">
         <div>
           <h1 class="text-2xl font-black text-slate-900 tracking-tight">الاشتراكات والفوترة</h1>
-          <p class="text-xs sm:text-sm text-slate-500 mt-0.5">إدارة اشتراكات المستخدمين، تجديد الخطط، وتعديل رصيد الرسائل</p>
+          <p class="text-xs sm:text-sm text-slate-500 mt-0.5">إدارة اشتراكات المستخدمين وحدود أرقام Meta وTelegram؛ رصيد الرسائل يدار من محفظة المستخدم</p>
         </div>
         <div class="inline-flex items-center gap-2 px-3.5 py-1.5 bg-white border border-slate-200 rounded-xl shadow-xs text-xs font-bold text-slate-700">
           <span>إجمالي الاشتراكات:</span>
@@ -50,8 +50,9 @@
                 <th class="px-5 py-3.5">المستخدم</th>
                 <th class="px-5 py-3.5">الخطة / الباقة</th>
                 <th class="px-5 py-3.5">الحالة</th>
-                <th class="px-5 py-3.5">الرسائل (مستخدم / حد)</th>
-                <th class="px-5 py-3.5">المتبقي</th>
+                <th class="px-5 py-3.5">أرقام Meta</th>
+                <th class="px-5 py-3.5">Telegram</th>
+                <th class="px-5 py-3.5">رصيد الرسائل</th>
                 <th class="px-5 py-3.5">تاريخ البدء</th>
                 <th class="px-5 py-3.5">تاريخ الانتهاء</th>
                 <th class="px-5 py-3.5 text-center">الإجراءات</th>
@@ -82,10 +83,13 @@
                   </span>
                 </td>
                 <td class="px-5 py-4 text-slate-700 font-mono font-bold">
-                  {{ sub.messages_used }} / {{ sub.messages_limit }}
+                  {{ sub.meta_numbers_limit ?? sub.plan?.meta_numbers_limit ?? 1 }}
+                </td>
+                <td class="px-5 py-4 font-bold" :class="(sub.telegram_enabled ?? sub.plan?.telegram_enabled) ? 'text-emerald-600' : 'text-slate-400'">
+                  {{ (sub.telegram_enabled ?? sub.plan?.telegram_enabled) ? 'متاح' : 'مغلق' }}
                 </td>
                 <td class="px-5 py-4 text-emerald-600 font-mono font-black text-sm">
-                  {{ sub.messages_remaining }}
+                  {{ sub.user?.messages_balance ?? 0 }}
                 </td>
                 <td class="px-5 py-4 text-slate-500">{{ formatDate(sub.starts_at) }}</td>
                 <td class="px-5 py-4 text-slate-500">{{ formatDate(sub.ends_at) }}</td>
@@ -141,13 +145,12 @@
               </select>
             </div>
             <div>
-              <label class="block text-slate-600 font-bold mb-1.5">حد الرسائل الإجمالي (Limit)</label>
-              <input v-model.number="editForm.messages_limit" type="number" class="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-slate-800 focus:outline-none focus:border-emerald-500 focus:bg-white focus:ring-2 focus:ring-emerald-100 font-mono" />
+              <label class="block text-slate-600 font-bold mb-1.5">حد أرقام Meta</label>
+              <input v-model.number="editForm.meta_numbers_limit" type="number" min="1" max="100" class="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-slate-800 focus:outline-none focus:border-emerald-500 focus:bg-white focus:ring-2 focus:ring-emerald-100 font-mono" />
             </div>
-            <div>
-              <label class="block text-slate-600 font-bold mb-1.5">الرسائل المتبقية (Remaining)</label>
-              <input v-model.number="editForm.messages_remaining" type="number" class="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-slate-800 focus:outline-none focus:border-emerald-500 focus:bg-white focus:ring-2 focus:ring-emerald-100 font-mono" />
-            </div>
+            <label class="flex items-center gap-2 text-slate-700 font-bold cursor-pointer">
+              <input v-model="editForm.telegram_enabled" type="checkbox" class="w-4 h-4 rounded text-emerald-600 border-slate-300" /> تفعيل Telegram لهذا الاشتراك
+            </label>
             <div>
               <label class="block text-slate-600 font-bold mb-1.5">تاريخ الانتهاء</label>
               <input v-model="editForm.ends_at" type="datetime-local" class="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-slate-800 focus:outline-none focus:border-emerald-500 focus:bg-white focus:ring-2 focus:ring-emerald-100 font-mono" />
@@ -178,7 +181,7 @@ export default {
     const search = ref('');
     const status = ref('');
     const showEditModal = ref(false);
-    const editForm = reactive({ id: null, status: '', messages_limit: 0, messages_remaining: 0, ends_at: '' });
+    const editForm = reactive({ id: null, status: '', meta_numbers_limit: 1, telegram_enabled: false, ends_at: '' });
     let searchTimeout = null;
 
     const loadSubscriptions = async (page = 1) => {
@@ -202,8 +205,8 @@ export default {
     const editSubscription = (sub) => {
       editForm.id = sub.id;
       editForm.status = sub.status;
-      editForm.messages_limit = sub.messages_limit;
-      editForm.messages_remaining = sub.messages_remaining;
+      editForm.meta_numbers_limit = sub.meta_numbers_limit ?? sub.plan?.meta_numbers_limit ?? 1;
+      editForm.telegram_enabled = Boolean(sub.telegram_enabled ?? sub.plan?.telegram_enabled);
       editForm.ends_at = sub.ends_at ? new Date(sub.ends_at).toISOString().slice(0, 16) : '';
       showEditModal.value = true;
     };
@@ -212,8 +215,8 @@ export default {
       try {
         const data = {
           status: editForm.status,
-          messages_limit: editForm.messages_limit,
-          messages_remaining: editForm.messages_remaining,
+          meta_numbers_limit: editForm.meta_numbers_limit,
+          telegram_enabled: editForm.telegram_enabled,
           ends_at: editForm.ends_at || null,
         };
         const response = await admin.updateSubscription(editForm.id, data);

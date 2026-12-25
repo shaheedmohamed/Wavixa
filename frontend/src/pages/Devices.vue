@@ -23,7 +23,7 @@
           </div>
           <div>
             <div class="flex items-center gap-2">
-              <h4 class="text-sm font-black text-gray-900">{{ isRTL ? 'توثيق رسمي من ميتا (Meta Cloud API) — واتساب ضد الحظر 100%' : 'Official Meta Verification — 100% Anti-Ban WhatsApp' }}</h4>
+              <h4 class="text-sm font-black text-gray-900">{{ isRTL ? 'الربط الرسمي عبر Meta Cloud API' : 'Official Meta Cloud API Integration' }}</h4>
               <span class="text-[10px] font-black bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded-full">{{ isRTL ? 'موثق ومعتمد' : 'Verified' }}</span>
             </div>
             <p class="text-xs text-gray-500 mt-0.5">{{ isRTL ? 'نوثق أرقامك مباشرة عبر Meta الرسمي لحمايتها بالكامل من الحظر وتمكين إرسال الحملات بأمان مطلق.' : 'We officially verify your numbers with Meta Cloud API for full anti-ban protection and safe campaign delivery.' }}</p>

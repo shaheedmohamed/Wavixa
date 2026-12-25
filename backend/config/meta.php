@@ -153,4 +153,24 @@ return [
     */
     'credit_line_id' => env('META_CREDIT_LINE_ID'),
     'system_user_token' => env('META_SYSTEM_USER_TOKEN', env('META_ACCESS_TOKEN')),
+
+    /*
+    |--------------------------------------------------------------------------
+    | Platform-owned system WhatsApp sender
+    |--------------------------------------------------------------------------
+    |
+    | OTP and customer account notifications are sent from Wavixa's official
+    | Meta number when the matching approved templates are available. During
+    | the migration the admin-owned legacy sender remains a controlled fallback.
+    */
+    'system_sender_phone' => env('META_SYSTEM_SENDER_PHONE', '201035649873'),
+    'system_legacy_fallback' => (bool) env('META_SYSTEM_LEGACY_FALLBACK', true),
+    'system_templates' => [
+        'otp' => env('META_SYSTEM_OTP_TEMPLATE', 'wavixa_otp_verify'),
+        'balance_depleted' => env('META_SYSTEM_BALANCE_TEMPLATE', 'wavixa_balance_depleted'),
+        'device_disconnected' => env('META_SYSTEM_DEVICE_TEMPLATE', 'wavixa_device_disconnected'),
+        'security_notice' => env('META_SYSTEM_SECURITY_TEMPLATE', 'wavixa_security_notice_u'),
+        'delivery_failure_notice' => env('META_SYSTEM_DELIVERY_FAILURE_TEMPLATE', 'wavixa_delivery_failure_notice_u'),
+        'system_incident_notice' => env('META_SYSTEM_INCIDENT_TEMPLATE', 'wavixa_system_incident_notice_u'),
+    ],
 ];

@@ -24,6 +24,9 @@ return Application::configure(basePath: dirname(__DIR__))
 
         $middleware->alias([
             'admin' => \App\Http\Middleware\EnsureAdmin::class,
+            'admin-access' => \App\Http\Middleware\EnsureAdminAccess::class,
+            'telegram-access' => \App\Http\Middleware\EnsureTelegramAccess::class,
+            'platform-access' => \App\Http\Middleware\EnsurePlatformAccess::class,
             'security' => \App\Http\Middleware\SecurityHeaders::class,
             'performance' => \App\Http\Middleware\PerformanceMonitoring::class,
             'meta-test' => \App\Modules\MetaTest\Middleware\EnsureMetaTestEnabled::class,

@@ -236,10 +236,7 @@ class WhatsAppWebhookController extends Controller
         $user = $session->user;
         if ($user && $user->phone_number && $user->phone_number !== $session->phone_number) {
             try {
-                \App\Services\SystemWhatsAppService::sendMessage(
-                    $user->phone_number,
-                    "🔌 تنبيه انقطاع الاتصال\n\nجهازك {$session->phone_number} انقطع عن WhatsApp.\n\nلإعادة الربط، افتح لوحة التحكم وامسح رمز الـ QR مرة أخرى.\n\nشكراً لاستخدامك Wavixa."
-                );
+                \App\Services\SystemWhatsAppService::sendDeviceDisconnected($user, (string) $session->phone_number);
             } catch (\Throwable $e) {
                 Log::error('UserAlert: failed to send disconnect notification: ' . $e->getMessage());
             }
@@ -1475,6 +1472,10 @@ class WhatsAppWebhookController extends Controller
 
             if (!$autoReply) {
                 return response()->json(['success' => true, 'auto_replied' => false, 'reason' => 'disabled']);
+            }
+
+            if (!$session->user?->is_admin) {
+                return response()->json(['success' => true, 'auto_replied' => false, 'reason' => 'admin_only']);
             }
 
             // Static mode requires a non-empty static reply text

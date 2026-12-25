@@ -60,14 +60,14 @@
           </div>
           <div>
             <div class="flex items-center gap-2">
-              <h4 class="text-sm font-black text-slate-900">{{ isRTL ? 'نوثق رقمك بميتا الرسمي — واتساب ضد الحظر بنسبة 100%' : 'Official Meta Verification — 100% Anti-Ban WhatsApp' }}</h4>
+              <h4 class="text-sm font-black text-slate-900">{{ isRTL ? 'وثّق رقمك عبر WhatsApp الرسمي من Meta' : 'Verify your number with official Meta WhatsApp' }}</h4>
               <span class="text-[10px] font-black bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded-full">{{ isRTL ? 'حماية قصوى' : 'Protected' }}</span>
             </div>
-            <p class="text-xs text-slate-500 mt-0.5">{{ isRTL ? 'جميع اتصالاتك وحملاتك محمية بربط Meta الرسمي (Cloud API) لمنع حظر الأرقام وضمان وصول الرسائل.' : 'Your connections and campaigns are powered by official Meta Cloud API for guaranteed anti-ban delivery.' }}</p>
+            <p class="text-xs text-slate-500 mt-0.5">{{ isRTL ? 'استخدم قناة Meta الرسمية لتقليل مخاطر الاستخدام غير المتوافق وتحسين موثوقية وصول الرسائل.' : 'Use the official Meta channel to reduce non-compliant usage risk and improve message delivery reliability.' }}</p>
           </div>
         </div>
-        <router-link to="/devices" class="text-xs font-black text-emerald-700 bg-white border border-emerald-200 px-4 py-2 rounded-xl hover:bg-emerald-50 transition-all shrink-0 text-center">
-          {{ isRTL ? 'الأجهزة وتوثيق Meta ←' : 'Devices & Meta Verification →' }}
+        <router-link to="/meta/connect" class="text-xs font-black text-emerald-700 bg-white border border-emerald-200 px-4 py-2 rounded-xl hover:bg-emerald-50 transition-all shrink-0 text-center">
+          {{ isRTL ? 'ربط Meta الرسمي ←' : 'Connect official Meta →' }}
         </router-link>
       </div>
 
@@ -114,7 +114,7 @@
         <div data-tour="dashboard-devices-card" class="bg-white rounded-2xl border border-slate-200/80 shadow-2xs flex flex-col">
           <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
             <h3 class="font-black text-slate-900 text-sm sm:text-base">{{ t('dashboard.connected_devices') }}</h3>
-            <router-link to="/devices" class="text-xs font-bold text-indigo-600 hover:text-indigo-700">{{ t('dashboard.manage_all') }}</router-link>
+            <router-link :to="devicesLink" class="text-xs font-bold text-indigo-600 hover:text-indigo-700">{{ t('dashboard.manage_all') }}</router-link>
           </div>
           <div class="p-3.5 flex-1 space-y-2.5 overflow-y-auto max-h-[380px] custom-scrollbar">
             <div v-for="num in numbers" :key="num.id" class="p-3 rounded-xl border border-slate-100 bg-slate-50/60 hover:bg-white hover:border-slate-200 transition-all group">
@@ -145,7 +145,7 @@
                 <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4" /></svg>
               </div>
               <p class="text-xs font-bold text-slate-400">{{ t('dashboard.no_devices') }}</p>
-              <router-link to="/devices" class="text-xs font-bold text-indigo-600 mt-1 hover:underline">{{ t('dashboard.add_first_device') }}</router-link>
+              <router-link :to="devicesLink" class="text-xs font-bold text-indigo-600 mt-1 hover:underline">{{ isAdmin ? t('dashboard.add_first_device') : t('dashboard.connect_first_number') }}</router-link>
             </div>
           </div>
         </div>
@@ -176,7 +176,7 @@
         <div data-tour="dashboard-activity" class="bg-white rounded-2xl border border-slate-200/80 shadow-2xs">
           <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
             <h3 class="font-black text-slate-900 text-sm sm:text-base">{{ t('dashboard.recent_activity') }}</h3>
-            <router-link to="/messages" class="text-xs font-bold text-indigo-600 hover:text-indigo-700">{{ t('dashboard.messages_log') }}</router-link>
+            <router-link :to="messagesLink" class="text-xs font-bold text-indigo-600 hover:text-indigo-700">{{ t('dashboard.messages_log') }}</router-link>
           </div>
           <div class="divide-y divide-slate-100 max-h-[280px] overflow-y-auto custom-scrollbar">
             <div v-for="activity in recentActivity" :key="activity.id" class="px-5 py-3.5 flex items-center gap-3 hover:bg-slate-50 transition-colors">
@@ -247,6 +247,12 @@ export default {
     const loading = ref(true);
     const showWelcome = ref(false);
     const user = ref(auth.getUser());
+    const isAdmin = computed(() => user.value?.is_admin === true);
+    const devicesLink = computed(() => {
+      if (isAdmin.value) return '/devices';
+      return numbers.value.length ? '/meta/phone-numbers' : '/meta/connect';
+    });
+    const messagesLink = computed(() => isAdmin.value ? '/messages' : '/meta/messages');
     const stats_data = ref({
       totalMessages: 0,
       delivered: 0,
@@ -369,7 +375,7 @@ export default {
     const loadDashboard = async () => {
       try {
         loading.value = true;
-        const response = await api.get('/whatsapp/dashboard-stats');
+        const response = await api.get(isAdmin.value ? '/whatsapp/dashboard-stats' : '/meta-test/dashboard-overview');
         if (response.success) {
           const data = response.data;
           stats_data.value = {
@@ -482,6 +488,9 @@ export default {
 
     return {
       user,
+      isAdmin,
+      devicesLink,
+      messagesLink,
       stats,
       legend,
       numbers,

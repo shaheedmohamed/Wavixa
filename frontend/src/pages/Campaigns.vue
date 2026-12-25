@@ -24,7 +24,7 @@
           >
             <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4" /></svg>
             <span>{{ t('campaigns_page.create_campaign') }}</span>
-            <span class="px-2 py-0.5 rounded-full bg-white/40 text-[10px] font-black uppercase">Pro</span>
+            <span class="px-2 py-0.5 rounded-full bg-white/40 text-[10px] font-black uppercase">Admin</span>
           </button>
         </template>
       </div>
@@ -130,19 +130,10 @@ export default {
     const subscription = ref(null);
     const user = ref(auth.getUser());
 
-    const CAMPAIGN_PLAN_SLUGS = [
-      'pro', 'pro-yearly',
-      'business', 'business-yearly',
-      'partners', 'partners-yearly',
-    ];
-
-    const planSlug = computed(() =>
-      subscription.value?.plan?.slug || user.value?.subscription_plan || ''
-    );
-
     const createAllowed = computed(() =>
-      user.value?.is_admin || CAMPAIGN_PLAN_SLUGS.includes(planSlug.value)
+      user.value?.is_admin === true
     );
+
 
     const statusLabel = (status) => {
       const labels = {

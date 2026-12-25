@@ -101,10 +101,10 @@
 
           <p class="text-slate-300 text-sm sm:text-base font-medium leading-relaxed mb-6">
             <template v-if="isRTL">
-              منصة Wavixa توفر لك واجهة برمجية (REST API) فائقة البساطة لإرسال واستقبال رسائل WhatsApp، الصور، الملفات، أكواد الـ OTP والتحقق، مع إمكانية ربط أجهزة عملائك عن بُعد بكل سهولة.
+              منصة Wavixa توفر لك واجهة برمجية (REST API) لإرسال واستقبال رسائل WhatsApp الرسمية عبر Meta Cloud API، بما في ذلك القوالب المعتمدة، الحملات، تأكيدات الطلبات، وتتبع حالات التسليم.
             </template>
             <template v-else>
-              Wavixa provides a developer-friendly REST API to send and receive WhatsApp messages, media, PDFs, and OTP verification codes. Embed remote QR pairing directly into your custom applications and platforms.
+              Wavixa provides a developer-friendly REST API for official WhatsApp messaging through Meta Cloud API, including approved templates, campaigns, order confirmations, and delivery tracking.
             </template>
           </p>
 
@@ -213,20 +213,20 @@
                 2
               </div>
               <h3 class="text-base font-black text-slate-900 mb-2">
-                {{ isRTL ? 'اربط جهاز الواتساب' : 'Link WhatsApp Device' }}
+                {{ isRTL ? 'اربط رقم WhatsApp الرسمي' : 'Connect Official WhatsApp' }}
               </h3>
               <p class="text-xs text-slate-500 font-medium leading-relaxed mb-4">
                 <template v-if="isRTL">
-                  من صفحة <router-link to="/devices" class="text-indigo-600 font-bold underline">الأجهزة</router-link> امسح كود الـ QR من تطبيق واتساب بهاتفك ليصبح الجهاز متصلاً فوراً.
+                  من صفحة <router-link to="/meta/connect" class="text-indigo-600 font-bold underline">ربط Meta</router-link> أكمل Embedded Signup الرسمي وسجل رقم WhatsApp Business الخاص بك.
                 </template>
                 <template v-else>
-                  On the <router-link to="/devices" class="text-indigo-600 font-bold underline">Devices</router-link> page, scan the QR code with your WhatsApp app to link instantly.
+                  Open the <router-link to="/meta/connect" class="text-indigo-600 font-bold underline">Meta Connect</router-link> page, complete official Embedded Signup, and register your WhatsApp Business number.
                 </template>
               </p>
             </div>
             <div class="bg-emerald-50 border border-emerald-100 rounded-2xl p-3 text-[11px] font-bold text-emerald-800 flex items-center gap-2">
               <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
-              <span>{{ isRTL ? 'حالة الجهاز: متصل (Connected)' : 'Device Status: Connected' }}</span>
+              <span>{{ isRTL ? 'حالة Meta: متصل (CONNECTED)' : 'Meta Status: CONNECTED' }}</span>
             </div>
           </div>
 
@@ -241,10 +241,10 @@
               </h3>
               <p class="text-xs text-slate-500 font-medium leading-relaxed mb-4">
                 <template v-if="isRTL">
-                  استدعِ مسار <code class="text-indigo-600 font-mono font-bold">/public/whatsapp/send-message</code> ومرر رقم المستلم ونص الرسالة. مبروك!
+                  استدعِ مسار <code class="text-indigo-600 font-mono font-bold">/public/meta/send-template</code> ومرر رقم المستلم واسم القالب المعتمد ومتغيراته. مبروك!
                 </template>
                 <template v-else>
-                  Make a POST request to <code class="text-indigo-600 font-mono font-bold">/public/whatsapp/send-message</code> with recipient and message body. That's it!
+                  Make a POST request to <code class="text-indigo-600 font-mono font-bold">/public/meta/send-template</code> with the recipient, approved template name, and variables. That's it!
                 </template>
               </p>
             </div>
@@ -317,13 +317,13 @@
               </p>
             </div>
 
-            <div v-for="ep in statusEndpoints" :key="ep.id" :id="ep.id" class="scroll-mt-24">
+            <div v-for="ep in statusEndpoints.filter(ep => isAdmin || ep.id === 'check-api-key')" :key="ep.id" :id="ep.id" class="scroll-mt-24">
               <EndpointCard :endpoint="ep" :api-key="apiKey" :base-url="baseUrl" />
             </div>
           </section>
 
           <!-- Category 2: Sending Messages -->
-          <section id="messages-group" class="space-y-6">
+          <section v-if="isAdmin" id="messages-group" class="space-y-6">
             <div class="border-b border-slate-200/80 pb-3">
               <div class="flex items-center gap-2">
                 <span class="text-xl">💬</span>
@@ -342,7 +342,7 @@
           </section>
 
           <!-- Category 3: OTP Verification -->
-          <section id="otp-group" class="space-y-6">
+          <section v-if="isAdmin" id="otp-group" class="space-y-6">
             <div class="border-b border-slate-200/80 pb-3">
               <div class="flex items-center gap-2">
                 <span class="text-xl">🔢</span>
@@ -361,7 +361,7 @@
           </section>
 
           <!-- Category 4: Remote Device Pairing -->
-          <section id="pairing-group" class="space-y-6">
+          <section v-if="isAdmin" id="pairing-group" class="space-y-6">
             <div class="border-b border-slate-200/80 pb-3">
               <div class="flex items-center gap-2">
                 <span class="text-xl">📲</span>
@@ -526,7 +526,7 @@ if (!crypto.timingSafeEqual(
           </section>
 
           <!-- Category 6: Scheduling & Delayed Messaging -->
-          <section id="scheduling-section" class="scroll-mt-24 bg-white rounded-3xl border border-slate-200/80 p-6 sm:p-8 shadow-xs">
+          <section v-if="isAdmin" id="scheduling-section" class="scroll-mt-24 bg-white rounded-3xl border border-slate-200/80 p-6 sm:p-8 shadow-xs">
             <div class="flex items-center gap-2 mb-3">
               <span class="text-xl">⏱️</span>
               <h2 class="text-xl font-black text-slate-900">
@@ -567,7 +567,7 @@ if (!crypto.timingSafeEqual(
           </section>
 
           <!-- Category 6: Webhooks & Event Handling -->
-          <section id="webhooks-section" class="scroll-mt-24 bg-white rounded-3xl border border-slate-200/80 p-6 sm:p-8 shadow-xs">
+          <section v-if="isAdmin" id="webhooks-section" class="scroll-mt-24 bg-white rounded-3xl border border-slate-200/80 p-6 sm:p-8 shadow-xs">
             <div class="flex items-center gap-2 mb-3">
               <span class="text-xl">🔔</span>
               <h2 class="text-xl font-black text-slate-900">
@@ -647,9 +647,10 @@ if (!crypto.timingSafeEqual(
 $response = Http::withHeaders([
     'X-API-Key' => '{{ apiKey || "YOUR_API_KEY" }}',
     'Accept' => 'application/json',
-])->post('{{ baseUrl }}/public/whatsapp/send-message', [
-    'to' => '+201012345678',
-    'message' => 'Hello! Your confirmation code is 582190',
+])->post('{{ baseUrl }}/public/meta/send-template', [
+    'to' => '201012345678',
+    'template' => 'order_confirm',
+    'variables' => ['أحمد', '95412'],
 ]);
 
 if ($response->successful()) {
@@ -670,9 +671,10 @@ if ($response->successful()) {
 
 async function sendWhatsApp(to, message) {
   try {
-    const res = await axios.post('{{ baseUrl }}/public/whatsapp/send-message', {
+    const res = await axios.post('{{ baseUrl }}/public/meta/send-template', {
       to: to,
-      message: message
+      template: 'order_confirm',
+      variables: [message]
     }, {
       headers: {
         'X-API-Key': '{{ apiKey || "YOUR_API_KEY" }}',
@@ -698,15 +700,16 @@ async function sendWhatsApp(to, message) {
                 <div class="bg-slate-950 p-5 text-left" dir="ltr">
                   <pre class="text-xs font-mono text-yellow-300 leading-relaxed overflow-x-auto">import requests
 
-url = "{{ baseUrl }}/public/whatsapp/send-message"
+url = "{{ baseUrl }}/public/meta/send-template"
 headers = {
     "X-API-Key": "{{ apiKey || "YOUR_API_KEY" }}",
     "Content-Type": "application/json",
     "Accept": "application/json"
 }
 payload = {
-    "to": "+201012345678",
-    "message": "Welcome to Wavixa!"
+    "to": "201012345678",
+    "template": "order_confirm",
+    "variables": ["أحمد", "95412"]
 }
 
 response = requests.post(url, headers=headers, json=payload)
@@ -746,12 +749,12 @@ print(response.json())</pre>
                   <tr class="hover:bg-slate-50/50">
                     <td class="px-5 py-4 font-mono font-bold text-amber-600" dir="ltr">400 Bad Request</td>
                     <td class="px-5 py-4 font-bold">{{ isRTL ? 'الواتساب غير متصل' : 'WhatsApp Disconnected' }}</td>
-                    <td class="px-5 py-4 text-slate-500">{{ isRTL ? 'جهازك غير متصل حالياً، ادخل لوحة التحكم > الأجهزة وامسح كود الـ QR لإعادة التوصيل.' : 'No active WhatsApp session found. Re-pair your device via QR from the Devices page.' }}</td>
+                    <td class="px-5 py-4 text-slate-500">{{ isRTL ? 'رقم WhatsApp الرسمي غير متصل حالياً، ادخل إلى صفحة ربط Meta وتحقق من حالة الرقم والحساب.' : 'No active official WhatsApp number was found. Open Meta Connect and verify the number and account status.' }}</td>
                   </tr>
                   <tr class="hover:bg-slate-50/50">
                     <td class="px-5 py-4 font-mono font-bold text-amber-600" dir="ltr">403 Forbidden</td>
-                    <td class="px-5 py-4 font-bold">{{ isRTL ? 'نفاد رصيد الباقة' : 'Out of Message Credits' }}</td>
-                    <td class="px-5 py-4 text-slate-500">{{ isRTL ? 'انتهى عدد الرسائل المتاحة في باقتك، قم بتجديد أو ترقية اشتراكك من صفحة الباقات.' : 'Your message quota has been exhausted. Renew or upgrade your plan.' }}</td>
+                    <td class="px-5 py-4 font-bold">{{ isRTL ? 'الاشتراك أو الرصيد' : 'Subscription or Balance' }}</td>
+                    <td class="px-5 py-4 text-slate-500">{{ isRTL ? 'إما أن العملية تتطلب اشتراكاً نشطاً، أو أن رصيد رسائل Meta في المحفظة غير كافٍ. راجع صفحة الاشتراك أو اطلب شحن الرصيد.' : 'Either the operation requires an active subscription, or your Meta message wallet balance is insufficient. Review the subscription page or request a balance recharge.' }}</td>
                   </tr>
                   <tr class="hover:bg-slate-50/50">
                     <td class="px-5 py-4 font-mono font-bold text-sky-600" dir="ltr">422 Unprocessable</td>
@@ -807,6 +810,7 @@ export default {
   },
   setup() {
     const isAuthenticated = ref(auth.isAuthenticated());
+    const isAdmin = computed(() => auth.getUser()?.is_admin === true);
     const apiKey = ref('');
     const searchQuery = ref('');
     const activeSection = ref('quickstart');
@@ -822,7 +826,7 @@ export default {
       }
     };
 
-    const categories = [
+    const allCategories = [
       {
         id: 'cat-status',
         title_ar: 'الفحص والتشخيص',
@@ -888,12 +892,16 @@ export default {
           { id: 'meta-campaign-status', title_ar: 'حالة الحملة', title_en: 'Campaign Status' },
           { id: 'meta-message-status', title_ar: 'حالة الرسالة', title_en: 'Message Status' },
           { id: 'meta-webhooks', title_ar: 'استقبال الأحداث (Webhooks)', title_en: 'Inbound Event Webhooks' },
-          { id: 'meta-partner-create', title_ar: 'شركاء: رابط ربط عميل', title_en: 'Partners: Onboarding Link' },
-          { id: 'meta-partner-status', title_ar: 'شركاء: متابعة الجلسة', title_en: 'Partners: Session Status' },
-          { id: 'meta-partner-cancel', title_ar: 'شركاء: إلغاء رابط', title_en: 'Partners: Cancel Link' },
+          { id: 'meta-partner-create', title_ar: 'ربط العملاء: إنشاء رابط', title_en: 'Client Onboarding Link' },
+          { id: 'meta-partner-status', title_ar: 'ربط العملاء: متابعة الجلسة', title_en: 'Client Onboarding Status' },
+          { id: 'meta-partner-cancel', title_ar: 'ربط العملاء: إلغاء رابط', title_en: 'Cancel Client Link' },
         ],
       },
     ];
+
+    const categories = computed(() => isAdmin.value
+      ? allCategories
+      : allCategories.filter((cat) => cat.id === 'cat-meta'));
 
     // Status Endpoints
     const statusEndpoints = [
@@ -1032,8 +1040,8 @@ export default {
           { status: 403, message_ar: 'نفاد رصيد الرسائل المتبقي في باقتك', message_en: 'No remaining message credits' },
           { status: 422, message_ar: 'رقم الهاتف أو نص الرسالة غير مدخل', message_en: 'Missing required parameters (to or message)' },
         ],
-        note_ar: 'يمكنك إرسال رسائل متعددة وسيقوم النظام بتنظيمها في طابور الإرسال الذكي، مع توثيق رسمي عبر Meta وحماية كاملة تجعل واتساب ضد الحظر بنسبة 100%.',
-        note_en: 'Messages are automatically queued and paced with smart delivery. Officially verified with Meta to ensure 100% anti-ban WhatsApp protection.',
+        note_ar: 'يمكنك إرسال رسائل متعددة وسيقوم النظام بتنظيمها في طابور إرسال ذكي. هذه الواجهة legacy ومتاحة لمديري المنصة فقط.',
+        note_en: 'Messages are automatically queued and paced with smart delivery. This legacy interface is available to platform administrators only.',
       },
       {
         id: 'get-message-status',
@@ -1057,7 +1065,7 @@ export default {
             message_id: 8492,
             status: 'sent',
             to: '+201012345678',
-            from: '+201024520482',
+            from: '+201035649873',
             message_type: 'text',
             message: 'Hello! Your order #95412 has been confirmed successfully 🚀',
             error_message: null,
@@ -1263,7 +1271,7 @@ export default {
         requestExample: {
           to: '+201012345678',
           contact_name: 'Wavixa Support Team',
-          contact_phone: '+201011679726',
+          contact_phone: '+201035649873',
         },
         responseExample: {
           success: true,
@@ -1406,7 +1414,7 @@ export default {
           data: {
             session_id: 104,
             status: 'connected',
-            phone_number: '+201011679726',
+            phone_number: '+201035649873',
             session_token: 'sess_live_99fa821cba7',
             connected_at: '2026-09-08T12:04:30Z',
           },
@@ -1729,13 +1737,13 @@ export default {
       },
       {
         id: 'meta-partner-create',
-        title_ar: 'إنشاء رابط ربط لعميل (الشركاء)',
+        title_ar: 'إنشاء رابط ربط لعميل',
         title_en: 'Create a Client Onboarding Link (partners)',
         method: 'POST',
         url: '/public/meta/onboarding-sessions',
-        badge_ar: 'شركاء',
-        badge_en: 'Partners',
-        description_ar: 'ينشئ جلسة ربط ويعيد onboarding_url — لينك استضافة على wavixa.net يفتحه عميلك ويسجّل رقمه عبر Meta Embedded Signup الرسمي (فيسبوك + تحقق SMS). يتطلب مفتاحاً بصلاحية meta.onboard (فعّلها من صفحة منصة الشركاء /meta/partner-onboarding).',
+        badge_ar: 'ربط العملاء',
+        badge_en: 'Client onboarding',
+        description_ar: 'ينشئ جلسة ربط ويعيد onboarding_url — لينك استضافة على wavixa.net يفتحه عميلك ويسجّل رقمه عبر Meta Embedded Signup الرسمي (فيسبوك + تحقق SMS). يتطلب مفتاحاً بصلاحية meta.onboard (فعّلها من صفحة ربط العملاء /meta/partner-onboarding).',
         description_en: 'Creates an onboarding session and returns onboarding_url — a wavixa.net-hosted link your client opens to register their number through official Meta Embedded Signup (Facebook login + SMS verification). Requires a key with the meta.onboard scope (enable it at /meta/partner-onboarding).',
         headers: metaHeaders,
         parameters: [
@@ -1765,8 +1773,8 @@ export default {
         title_en: 'Poll an Onboarding Session',
         method: 'GET',
         url: '/public/meta/onboarding-sessions/{id}',
-        badge_ar: 'شركاء',
-        badge_en: 'Partners',
+        badge_ar: 'ربط العملاء',
+        badge_en: 'Client onboarding',
         description_ar: 'حالة جلسة الربط: pending (العميل لم يكمل) → completed (رقمه اتسجّل — ترجع display_number و meta_phone_number_id). الحالات الأخرى: expired / cancelled / failed. استخدمها كـ status_url من رد الإنشاء.',
         description_en: 'Session status: pending (client not done) → completed (number registered — returns display_number and meta_phone_number_id). Other states: expired / cancelled / failed. Use the status_url returned on create.',
         headers: metaHeaders,
@@ -1788,8 +1796,8 @@ export default {
         title_en: 'Cancel a Pending Session',
         method: 'DELETE',
         url: '/public/meta/onboarding-sessions/{id}',
-        badge_ar: 'شركاء',
-        badge_en: 'Partners',
+        badge_ar: 'ربط العملاء',
+        badge_en: 'Client onboarding',
         description_ar: 'يلغي جلسة ربط في حالة pending — يعطّل onboarding_url فوراً. الجلسات المكتملة لا تُلغى (الرقم يبقى في حسابك).',
         description_en: 'Cancels a pending session — instantly kills its onboarding_url. Completed sessions cannot be cancelled (the number stays on your account).',
         headers: metaHeaders,
@@ -1856,6 +1864,7 @@ export default {
       logo,
       isRTL,
       isAuthenticated,
+      isAdmin,
       apiKey,
       searchQuery,
       activeSection,

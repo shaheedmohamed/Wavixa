@@ -140,12 +140,12 @@ class SubscriptionController extends Controller
 
             return response()->json([
                 'success' => true,
-                'message' => 'Successfully added ' . $plan->name . ' credits (' . number_format($plan->messages_limit) . ' messages).',
+                'message' => 'Successfully activated the ' . $plan->name . ' subscription.',
                 'data' => [
                     'subscription_id' => $subscription->id,
                     'plan' => $subscription->plan->name,
-                    'messages_limit' => $subscription->messages_limit,
-                    'messages_remaining' => $subscription->messages_remaining,
+                    'meta_numbers_limit' => $subscription->meta_numbers_limit,
+                    'telegram_enabled' => (bool) $subscription->telegram_enabled,
                     'ends_at' => $subscription->ends_at,
                 ],
             ]);
@@ -220,12 +220,12 @@ class SubscriptionController extends Controller
 
             return response()->json([
                 'success' => true,
-                'message' => 'Credits renewed successfully.',
+                'message' => 'Subscription renewed successfully.',
                 'data' => [
                     'subscription_id' => $newSubscription->id,
                     'plan' => $newSubscription->plan->name,
-                    'messages_limit' => $newSubscription->messages_limit,
-                    'messages_remaining' => $newSubscription->messages_remaining,
+                    'meta_numbers_limit' => $newSubscription->meta_numbers_limit,
+                    'telegram_enabled' => (bool) $newSubscription->telegram_enabled,
                     'ends_at' => $newSubscription->ends_at,
                 ],
             ]);

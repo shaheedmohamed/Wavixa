@@ -10,8 +10,9 @@
           </div>
           <p class="text-gray-500 text-sm">إرسال حملات تسويقية وإشعارات جماعية عبر بوتات تيليجرام لآلاف المشتركين والعملاء.</p>
         </div>
-        <div>
+        <div v-if="telegramEnabled">
           <router-link
+            v-if="telegramEnabled"
             to="/telegram/campaigns/new"
             class="inline-flex items-center gap-2 bg-[#229ED9] hover:bg-[#1c8ec4] text-white px-5 py-3 rounded-2xl font-black text-sm transition-all shadow-lg shadow-sky-100 active:scale-95"
           >
@@ -20,6 +21,8 @@
           </router-link>
         </div>
       </div>
+
+      <SubscriptionLockCard v-if="accessLoaded && !telegramEnabled" requires-business />
 
       <!-- Stats Grid -->
       <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4">
@@ -128,6 +131,7 @@
                       عرض التفاصيل
                     </router-link>
                     <button
+                      v-if="telegramEnabled"
                       @click="deleteCampaign(c)"
                       class="p-1.5 text-red-500 hover:bg-red-50 rounded-lg transition-colors"
                       title="حذف الحملة"
@@ -165,11 +169,14 @@
 import { ref, onMounted } from 'vue';
 import DashboardLayout from '@/layouts/DashboardLayout.vue';
 import api from '@/services/api';
+import SubscriptionLockCard from '@/components/SubscriptionLockCard.vue';
+import { usePlatformAccess } from '@/composables/usePlatformAccess';
 
 export default {
   name: 'TelegramCampaigns',
-  components: { DashboardLayout },
+  components: { DashboardLayout, SubscriptionLockCard },
   setup() {
+    const { telegramEnabled, loaded: accessLoaded, loadPlatformAccess } = usePlatformAccess();
     const campaigns = ref([]);
     const stats = ref({});
     const loading = ref(true);
@@ -196,6 +203,7 @@ export default {
     };
 
     const deleteCampaign = async (c) => {
+      if (!telegramEnabled.value) return;
       if (!confirm(`هل أنت متأكد من حذف الحملة "${c.name}"؟`)) return;
       try {
         await api.delete(`/telegram/campaigns/${c.id}`);
@@ -242,10 +250,13 @@ export default {
     };
 
     onMounted(() => {
+      loadPlatformAccess();
       loadData();
     });
 
     return {
+      telegramEnabled,
+      accessLoaded,
       campaigns,
       stats,
       loading,

@@ -134,7 +134,18 @@ function getSide(preferred, selector) {
 
 function getSteps() {
   const lang = getLang();
-  const steps = MAIN_STEPS[lang];
+  const user = auth.getUser();
+  const isAdmin = user?.is_admin === true;
+  const adminOnlyElements = new Set([
+    '[data-tour="nav-section-whatsapp"]',
+    '[data-tour="/messages"]',
+    '[data-tour="/contacts"]',
+    '[data-tour="/devices"]',
+    '[data-tour="/send-message"]',
+    '[data-tour="/auto-reply"]',
+    '[data-tour="/webhooks"]',
+  ]);
+  const steps = MAIN_STEPS[lang].filter((step) => isAdmin || !adminOnlyElements.has(step.element));
   return steps.map((step) => ({
     element: step.element,
     data: { isSidebar: step.isSidebar, preferredSide: step.preferredSide },

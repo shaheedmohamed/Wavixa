@@ -132,7 +132,6 @@ class PublicMetaWhatsAppController extends Controller
                 }
             }
 
-            $this->subscriptionService->consumeMessage($user);
 
             return response()->json([
                 'success' => true,
@@ -196,7 +195,6 @@ class PublicMetaWhatsAppController extends Controller
                 $message = $messaging->sendTemplateMessage($phone, $data['to'], $template, $components);
             }
 
-            $this->subscriptionService->consumeMessage($user);
 
             return response()->json([
                 'success' => true,
@@ -552,7 +550,6 @@ class PublicMetaWhatsAppController extends Controller
                 'message_id' => $message->id,
                 'meta_message_id' => $message->meta_message_id,
             ]);
-            $this->subscriptionService->consumeMessage($user);
 
             return response()->json([
                 'success' => true,
@@ -738,10 +735,18 @@ class PublicMetaWhatsAppController extends Controller
     {
         $user = $this->getUser($request);
 
+        if (!$this->subscriptionService->hasPlatformAccess($user)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'This operation requires an active Wavixa subscription. Please choose a plan to continue.',
+                'upgrade_url' => '/subscription',
+            ], 403);
+        }
+
         if (!$this->subscriptionService->hasRemainingMessages($user)) {
             return response()->json([
                 'success' => false,
-                'message' => 'No remaining messages in your subscription. Please upgrade your plan.',
+                'message' => 'No remaining Meta message balance. Please recharge your message balance.',
             ], 403);
         }
 
@@ -757,6 +762,13 @@ class PublicMetaWhatsAppController extends Controller
         } catch (\Illuminate\Validation\ValidationException $e) {
             throw $e;
         } catch (\Throwable $e) {
+            if (in_array($e->getCode(), [400, 401, 402, 403, 404, 409, 422], true)) {
+                return response()->json([
+                    'success' => false,
+                    'message' => $e->getMessage(),
+                ], $e->getCode());
+            }
+
             \Log::error('Public Meta WhatsApp API error: ' . $e->getMessage());
 
             return response()->json([
@@ -792,7 +804,17 @@ class PublicMetaWhatsAppController extends Controller
             }
         }
 
-        return $query->latest('created_at')->first();
+        $fallback = clone $query;
+        $owner = \App\Models\User::find($userId);
+        if ($owner && !$owner->is_admin) {
+            $allowedIds = $this->subscriptionService->allowedMetaPhoneNumberIds($owner);
+            if (empty($allowedIds)) {
+                return null;
+            }
+            $fallback->whereIn('id', $allowedIds);
+        }
+
+        return $fallback->orderBy('id')->first();
     }
 
     private function resolveTemplate(int $userId, $ref): ?MetaTestTemplate

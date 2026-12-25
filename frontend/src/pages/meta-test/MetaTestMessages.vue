@@ -21,7 +21,7 @@
         </div>
         <button
           type="submit"
-          :disabled="sending"
+          :disabled="!hasPlatformAccess || sending"
           class="px-4 py-2 bg-indigo-600 text-white rounded hover:bg-indigo-700 disabled:opacity-50"
         >
           {{ sending ? t('meta.messages.sending') : t('meta.messages.send') }}
@@ -61,7 +61,9 @@
 import { ref, onMounted } from 'vue';
 import metaTest from '@/services/metaTest';
 import { t } from '@/i18n';
+import { usePlatformAccess } from '@/composables/usePlatformAccess';
 
+const { hasPlatformAccess, loadPlatformAccess } = usePlatformAccess();
 const numbers = ref([]);
 const messages = ref([]);
 const loading = ref(true);
@@ -88,6 +90,8 @@ async function load() {
 }
 
 async function send() {
+  if (!hasPlatformAccess.value) return;
+
   sending.value = true;
   sendError.value = null;
   sendResult.value = null;
@@ -107,5 +111,5 @@ async function send() {
   }
 }
 
-onMounted(load);
+onMounted(() => { loadPlatformAccess(); load(); });
 </script>

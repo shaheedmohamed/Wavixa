@@ -23,7 +23,7 @@
           <h2 class="text-lg font-bold text-white mb-3">1. Introduction</h2>
           <p>
             Wavixa ("we", "our", "the platform") is a software-as-a-service platform that lets
-            businesses connect their WhatsApp accounts — via QR pairing or the official Meta
+            businesses connect their WhatsApp accounts through the official Meta
             WhatsApp Business Platform (Cloud API, including WhatsApp Business app
             "coexistence" onboarding) — and manage customer conversations, campaigns,
             templates, and automations from a single dashboard. This policy explains what
@@ -48,7 +48,7 @@
             <li>
               <span class="font-semibold text-slate-100">Messaging data:</span> messages,
               delivery statuses, media, contacts, and template content that flow through your
-              connected WhatsApp numbers — received via Meta webhooks or the QR engine — so we
+              connected WhatsApp numbers — received through the connected integration channels — so we
               can display your inbox, sync history, and report delivery.
             </li>
             <li>
@@ -125,7 +125,7 @@
             You may access, correct, export, or delete your data at any time:
           </p>
           <ul class="list-disc pr-5 space-y-2">
-            <li>Disconnect a WhatsApp number from the dashboard (Devices page), which revokes our use of that connection.</li>
+            <li>Disconnect a WhatsApp number from the dashboard, which revokes our use of that connection.</li>
             <li>Request a copy or deletion of your account and all associated data — including stored Meta tokens, WABA IDs, messages, and contacts — by emailing <a href="mailto:support@wavixa.net" class="text-emerald-400 hover:text-emerald-300 font-semibold">support@wavixa.net</a> from your registered email address.</li>
             <li>We process verified deletion requests within 30 days and confirm completion by email.</li>
           </ul>

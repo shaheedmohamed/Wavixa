@@ -6,6 +6,8 @@
         <router-link to="/messenger" class="text-xs font-bold text-gray-500 hover:text-[#0084FF]">← العودة للـ Messenger</router-link>
       </div>
 
+      <SubscriptionLockCard v-if="accessLoaded && !hasPlatformAccess" />
+
       <div class="bg-white rounded-3xl border border-gray-100 shadow-sm p-6 sm:p-8 space-y-6">
         <div class="space-y-2">
           <label class="block text-xs font-black text-gray-700 uppercase">Access Token الخاص بـ Meta Ads</label>
@@ -141,10 +143,10 @@
         <div v-if="success" class="p-4 bg-emerald-50 border border-emerald-100 rounded-2xl text-xs font-bold text-emerald-700">{{ success }}</div>
 
         <div class="pt-4 border-t border-gray-100 flex items-center justify-between gap-4">
-          <button type="button" @click="testConnection" :disabled="testing || !form.page_id" class="px-6 py-3 bg-gray-100 hover:bg-gray-200 text-gray-700 text-xs font-black rounded-2xl transition-all">
+          <button type="button" @click="testConnection" :disabled="!hasPlatformAccess || testing || !form.page_id" class="px-6 py-3 bg-gray-100 hover:bg-gray-200 text-gray-700 text-xs font-black rounded-2xl transition-all">
             {{ testing ? 'جاري الفحص...' : 'فحص التراخيص' }}
           </button>
-          <button type="button" @click="createAd" :disabled="saving || !form.page_id" class="px-8 py-3 bg-[#0084FF] hover:bg-[#0073E6] disabled:opacity-50 text-white text-xs font-black rounded-2xl transition-all shadow-md">
+          <button type="button" @click="createAd" :disabled="!hasPlatformAccess || saving || !form.page_id" class="px-8 py-3 bg-[#0084FF] hover:bg-[#0073E6] disabled:opacity-50 text-white text-xs font-black rounded-2xl transition-all shadow-md">
             {{ saving ? 'جاري الإنشاء...' : 'إنشاء الإعلان' }}
           </button>
         </div>
@@ -156,11 +158,13 @@
 <script>
 import { ref, reactive, onMounted } from 'vue';
 import DashboardLayout from '@/layouts/DashboardLayout.vue';
+import SubscriptionLockCard from '@/components/SubscriptionLockCard.vue';
+import { usePlatformAccess } from '@/composables/usePlatformAccess';
 import api from '@/services/api';
 
 export default {
   name: 'MessengerAds',
-  components: { DashboardLayout },
+  components: { DashboardLayout, SubscriptionLockCard },
   setup() {
     const pages = ref([]);
     const testing = ref(false);
@@ -168,6 +172,7 @@ export default {
     const error = ref('');
     const success = ref('');
     const testResult = ref(null);
+    const { hasPlatformAccess, loaded: accessLoaded, loadPlatformAccess } = usePlatformAccess();
 
     const form = reactive({
       access_token: '',
@@ -200,6 +205,7 @@ export default {
     };
 
     const testConnection = async () => {
+      if (!hasPlatformAccess.value) return;
       try {
         testing.value = true;
         error.value = '';
@@ -217,6 +223,7 @@ export default {
     };
 
     const createAd = async () => {
+      if (!hasPlatformAccess.value) return;
       try {
         saving.value = true;
         error.value = '';
@@ -235,9 +242,9 @@ export default {
       }
     };
 
-    onMounted(loadPages);
+    onMounted(() => { loadPlatformAccess(); loadPages(); });
 
-    return { pages, form, testing, saving, error, success, testResult, testConnection, createAd };
+    return { pages, form, testing, saving, error, success, testResult, hasPlatformAccess, accessLoaded, testConnection, createAd };
   },
 };
 </script>

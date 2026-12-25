@@ -375,7 +375,10 @@
           </div>
 
           <!-- Composer -->
-          <footer class="px-3 py-2 bg-white border-t border-slate-200 flex gap-1.5 items-center shrink-0">
+          <footer v-if="accessLoaded && !hasPlatformAccess" class="px-3 py-3 bg-white border-t border-slate-200 shrink-0">
+            <SubscriptionLockCard />
+          </footer>
+          <footer v-else class="px-3 py-2 bg-white border-t border-slate-200 flex gap-1.5 items-center shrink-0">
             <div class="relative">
               <button @click.stop="emojiOpen = !emojiOpen; attachOpen = false" class="w-10 h-10 rounded-full text-slate-400 hover:bg-slate-100 flex items-center justify-center" :title="t('meta.chats.emoji')">
                 <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M14.828 14.828a4 4 0 01-5.656 0M9 10h.01M15 10h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
@@ -563,10 +566,13 @@
 <script setup>
 import { ref, computed, onMounted, onUnmounted, nextTick } from 'vue';
 import DashboardLayout from '@/layouts/DashboardLayout.vue';
+import SubscriptionLockCard from '@/components/SubscriptionLockCard.vue';
+import { usePlatformAccess } from '@/composables/usePlatformAccess';
 import metaTest from '@/services/metaTest';
 import api from '@/services/api';
 import { t, isRTL } from '@/i18n';
 
+const { hasPlatformAccess, loaded: accessLoaded, loadPlatformAccess } = usePlatformAccess();
 const conversations = ref([]);
 const pagination = ref(null);
 const convPage = ref(1);
@@ -814,6 +820,8 @@ function openNewChat() {
 }
 
 async function renameContact() {
+  if (!hasPlatformAccess.value) return;
+
   const name = prompt(t('meta.chats.rename_ph'), activeName.value || '');
   if (name === null) return;
   try {
@@ -891,6 +899,8 @@ function startReply(m) {
 // ---- Reactions ----
 
 async function sendReaction(m, emoji) {
+  if (!hasPlatformAccess.value) return;
+
   ctxMenu.value = null;
   try {
     const res = await metaTest.chatReact(m.id, emoji);
@@ -930,6 +940,8 @@ async function hideSelected() {
 // ---- Forward ----
 
 function openForward(ids) {
+  if (!hasPlatformAccess.value) return;
+
   fwdIds.value = [...ids];
   fwdPeer.value = '';
   fwdOpen.value = true;
@@ -958,6 +970,8 @@ async function doForward(peer) {
 // ---- Local delete ----
 
 async function hideMessages(ids) {
+  if (!hasPlatformAccess.value) return;
+
   ctxMenu.value = null;
   try {
     await metaTest.chatHide([...ids]);
@@ -991,6 +1005,8 @@ function insertEmoji(e) {
 }
 
 function notifyTyping() {
+  if (!hasPlatformAccess.value) return;
+
   const now = Date.now();
   if (now - typingAt < 5000 || !activePeer.value) return;
   typingAt = now;
@@ -1000,6 +1016,8 @@ function notifyTyping() {
 // ---- Sending ----
 
 async function send() {
+  if (!hasPlatformAccess.value) return;
+
   const text = draft.value.trim();
   if (!text || sending.value) return;
   sending.value = true;
@@ -1021,6 +1039,8 @@ async function send() {
 }
 
 function pickFile(kind) {
+  if (!hasPlatformAccess.value) return;
+
   attachKind.value = kind;
   attachOpen.value = false;
   const accept = {
@@ -1069,6 +1089,8 @@ async function onFilePicked(e) {
 }
 
 async function startRecording() {
+  if (!hasPlatformAccess.value) return;
+
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     recChunks = [];
@@ -1120,6 +1142,7 @@ async function sendVoice(blob) {
 }
 
 onMounted(async () => {
+  loadPlatformAccess();
   loadConvs();
   try {
     const res = await metaTest.phoneNumbers();

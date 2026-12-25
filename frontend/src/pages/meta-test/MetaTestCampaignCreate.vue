@@ -115,14 +115,14 @@
       <div class="flex gap-2">
         <button
           @click="create(false)"
-          :disabled="creating"
+          :disabled="!hasPlatformAccess || creating"
           class="px-4 py-2 bg-gray-700 text-white text-sm font-bold rounded-xl hover:bg-gray-800 disabled:opacity-50"
         >
           Save as Draft
         </button>
         <button
           @click="create(true)"
-          :disabled="creating || !form.opt_in_confirmed"
+          :disabled="!hasPlatformAccess || creating || !form.opt_in_confirmed"
           class="px-4 py-2 bg-green-600 text-white text-sm font-bold rounded-xl hover:bg-green-700 disabled:opacity-50"
         >
           {{ creating ? t('meta.campaign_create.creating') : t('meta.campaign_create.create_launch') }}
@@ -137,8 +137,10 @@ import { ref, computed, onMounted } from 'vue';
 import { useRouter } from 'vue-router';
 import metaTest from '@/services/metaTest';
 import { t } from '@/i18n';
+import { usePlatformAccess } from '@/composables/usePlatformAccess';
 
 const router = useRouter();
+const { hasPlatformAccess, loadPlatformAccess } = usePlatformAccess();
 const loading = ref(true);
 const creating = ref(false);
 const error = ref(null);
@@ -270,5 +272,5 @@ async function create(launchAfter) {
   }
 }
 
-onMounted(load);
+onMounted(() => { loadPlatformAccess(); load(); });
 </script>

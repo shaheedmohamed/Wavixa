@@ -27,6 +27,7 @@ import N8nDocs from '@/pages/N8nDocs.vue';
 import Pricing from '@/pages/Pricing.vue';
 import PrivacyPolicy from '@/pages/PrivacyPolicy.vue';
 import Subscription from '@/pages/Subscription.vue';
+import MessageCalculator from '@/pages/MessageCalculator.vue';
 import Settings from '@/pages/Settings.vue';
 
 // Telegram Pages
@@ -147,61 +148,61 @@ const routes = [
     path: '/whatsapp-dashboard',
     name: 'WhatsAppDashboard',
     component: WhatsAppDashboard,
-    meta: { requiresAuth: true, layout: 'dashboard' },
+    meta: { requiresAuth: true, requiresAdmin: true, layout: 'dashboard' },
   },
   {
     path: '/whatsapp-connect',
     name: 'WhatsAppConnect',
     component: WhatsAppConnect,
-    meta: { requiresAuth: true, layout: 'dashboard' },
+    meta: { requiresAuth: true, requiresAdmin: true, layout: 'dashboard' },
   },
   {
     path: '/send-message',
     name: 'SendMessage',
     component: SendMessage,
-    meta: { requiresAuth: true, layout: 'dashboard' },
+    meta: { requiresAuth: true, requiresAdmin: true, layout: 'dashboard' },
   },
   {
     path: '/campaigns',
     name: 'Campaigns',
     component: Campaigns,
-    meta: { requiresAuth: true, layout: 'dashboard' },
+    meta: { requiresAuth: true, requiresAdmin: true, layout: 'dashboard' },
   },
   {
     path: '/campaigns/new',
     name: 'CampaignCreate',
     component: CampaignCreate,
-    meta: { requiresAuth: true, layout: 'dashboard' },
+    meta: { requiresAuth: true, requiresAdmin: true, layout: 'dashboard' },
   },
   {
     path: '/campaigns/:id',
     name: 'CampaignShow',
     component: CampaignShow,
-    meta: { requiresAuth: true, layout: 'dashboard' },
+    meta: { requiresAuth: true, requiresAdmin: true, layout: 'dashboard' },
   },
   {
     path: '/auto-reply',
     name: 'AutoReply',
     component: AutoReply,
-    meta: { requiresAuth: true, layout: 'dashboard' },
+    meta: { requiresAuth: true, requiresAdmin: true, layout: 'dashboard' },
   },
   {
     path: '/devices',
     name: 'Devices',
     component: Devices,
-    meta: { requiresAuth: true, layout: 'dashboard' },
+    meta: { requiresAuth: true, requiresAdmin: true, layout: 'dashboard' },
   },
   {
     path: '/messages',
     name: 'Messages',
     component: Messages,
-    meta: { requiresAuth: true, layout: 'dashboard' },
+    meta: { requiresAuth: true, requiresAdmin: true, layout: 'dashboard' },
   },
   {
     path: '/contacts',
     name: 'Contacts',
     component: Contacts,
-    meta: { requiresAuth: true, layout: 'dashboard' },
+    meta: { requiresAuth: true, requiresAdmin: true, layout: 'dashboard' },
   },
   {
     path: '/api-keys',
@@ -219,19 +220,19 @@ const routes = [
     path: '/webhooks',
     name: 'Webhooks',
     component: Webhooks,
-    meta: { requiresAuth: true, layout: 'dashboard' },
+    meta: { requiresAuth: true, requiresAdmin: true, layout: 'dashboard' },
   },
   {
     path: '/n8n',
     name: 'N8n',
     component: N8n,
-    meta: { requiresAuth: true, layout: 'dashboard' },
+    meta: { requiresAuth: true, requiresAdmin: true, layout: 'dashboard' },
   },
   {
     path: '/n8n-docs',
     name: 'N8nDocs',
     component: N8nDocs,
-    meta: { requiresAuth: true, layout: 'dashboard' },
+    meta: { requiresAuth: true, requiresAdmin: true, layout: 'dashboard' },
   },
   {
     path: '/pricing',
@@ -253,6 +254,12 @@ const routes = [
     path: '/subscription',
     name: 'Subscription',
     component: Subscription,
+    meta: { requiresAuth: true, layout: 'dashboard' },
+  },
+  {
+    path: '/message-calculator',
+    name: 'MessageCalculator',
+    component: MessageCalculator,
     meta: { requiresAuth: true, layout: 'dashboard' },
   },
   {

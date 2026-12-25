@@ -8,6 +8,8 @@
         </div>
       </div>
 
+      <SubscriptionLockCard v-if="accessLoaded && !hasPlatformAccess" />
+
       <div class="bg-white p-4 rounded-2xl border border-gray-100 shadow-sm">
         <input v-model="search" @input="debounceSearch" type="text" :placeholder="t('contacts_page.search_placeholder')" class="w-full bg-gray-50 border border-gray-100 rounded-xl px-4 py-2 text-sm text-gray-700 outline-none focus:border-[#0084FF]" />
       </div>
@@ -43,17 +45,20 @@
 <script>
 import { ref } from 'vue';
 import DashboardLayout from '@/layouts/DashboardLayout.vue';
+import SubscriptionLockCard from '@/components/SubscriptionLockCard.vue';
+import { usePlatformAccess } from '@/composables/usePlatformAccess';
 import api from '@/services/api';
 import { t } from '@/i18n';
 
 export default {
   name: 'MessengerContacts',
-  components: { DashboardLayout },
+  components: { DashboardLayout, SubscriptionLockCard },
   setup() {
     const contacts = ref([]);
     const loading = ref(true);
     const search = ref('');
     const searchTimeout = ref(null);
+    const { hasPlatformAccess, loaded: accessLoaded, loadPlatformAccess } = usePlatformAccess();
 
     const load = async () => {
       try {
@@ -74,9 +79,10 @@ export default {
 
     const formatDate = (d) => d ? new Date(d).toLocaleDateString('ar-EG') : '-';
 
+    loadPlatformAccess();
     load();
 
-    return { contacts, loading, search, debounceSearch, formatDate, t };
+    return { contacts, loading, search, hasPlatformAccess, accessLoaded, debounceSearch, formatDate, t };
   },
 };
 </script>

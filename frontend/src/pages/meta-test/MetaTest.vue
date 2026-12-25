@@ -62,6 +62,8 @@
         </div>
       </div>
 
+      <SubscriptionLockCard v-if="accessLoaded && !hasPlatformAccess" />
+
       <!-- Content -->
       <div class="bg-white rounded-2xl border border-gray-100 shadow-sm p-6 min-h-[420px] text-slate-800">
         <router-view />
@@ -74,10 +76,13 @@
 import { ref, computed, onMounted, onUnmounted } from 'vue';
 import { useRoute } from 'vue-router';
 import DashboardLayout from '@/layouts/DashboardLayout.vue';
+import SubscriptionLockCard from '@/components/SubscriptionLockCard.vue';
+import { usePlatformAccess } from '@/composables/usePlatformAccess';
 import metaTest from '@/services/metaTest';
 import { isRTL, t } from '@/i18n';
 
 const route = useRoute();
+const { hasPlatformAccess, loaded: accessLoaded, loadPlatformAccess } = usePlatformAccess();
 const isConnected = ref(false);
 
 const primaryNavItems = [
@@ -113,6 +118,7 @@ const closeMore = (e) => {
 
 onMounted(async () => {
   document.addEventListener('click', closeMore);
+  loadPlatformAccess();
   try {
     const res = await metaTest.dashboard();
     isConnected.value = res.data?.connection_status === 'connected';

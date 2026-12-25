@@ -54,6 +54,14 @@ class SystemWhatsAppService
      */
     public static function isAvailable(): bool
     {
+        if (SystemMetaWhatsAppService::isOtpReady()) {
+            return true;
+        }
+
+        if (!self::legacyFallbackEnabled()) {
+            return false;
+        }
+
         $senderPhone = self::configuredSenderPhone();
 
         return $senderPhone !== null && self::senderSessions($senderPhone)->isNotEmpty();
@@ -121,7 +129,7 @@ class SystemWhatsAppService
 
     /**
      * Reduce a number to bare digits in international form so that stored values
-     * like "+20 101 167 9726", "01011679726" and "201011679726" all match.
+     * like "+20 103 564 9873", "01035649873" and "201035649873" all match.
      */
     private static function normalizePhone(?string $phone): string
     {
@@ -162,11 +170,98 @@ class SystemWhatsAppService
     }
 
     /**
-     * Send OTP to a user.
+     * Send OTP to a user, preferring the official Meta authentication template.
      */
     public static function sendOTP(string $phone, string $code): bool
     {
+        if (SystemMetaWhatsAppService::sendOTP($phone, $code)) {
+            return true;
+        }
+
+        if (!self::legacyFallbackEnabled()) {
+            return false;
+        }
+
         $text = "كود التحقق الخاص بك في Wavixa هو: {$code}\nلا تشارك هذا الكود مع أحد.";
         return self::sendMessage($phone, $text);
+    }
+
+    /**
+     * Notify a user that their Meta message wallet is empty.
+     */
+    public static function sendBalanceDepleted(User $user): bool
+    {
+        if (SystemMetaWhatsAppService::sendBalanceDepleted($user)) {
+            return true;
+        }
+
+        if (!self::legacyFallbackEnabled() || empty($user->phone_number)) {
+            return false;
+        }
+
+        $rechargeUrl = config('app.url') . '/subscription';
+        $message = "عزيزي المستخدم،\nرصيد رسائلك في Wavixa قد نفذ.\nيرجى شحن رصيد للاستمرار في الإرسال.\n🔗 رابط الشحن: {$rechargeUrl}";
+
+        return self::sendMessage($user->phone_number, $message);
+    }
+
+    /**
+     * Notify a user that one of their linked WhatsApp devices disconnected.
+     */
+    public static function sendDeviceDisconnected(User $user, string $devicePhone): bool
+    {
+        if (SystemMetaWhatsAppService::sendDeviceDisconnected($user, $devicePhone)) {
+            return true;
+        }
+
+        if (!self::legacyFallbackEnabled() || empty($user->phone_number)) {
+            return false;
+        }
+
+        return self::sendMessage(
+            $user->phone_number,
+            "🔌 تنبيه انقطاع الاتصال\n\nجهازك {$devicePhone} انقطع عن WhatsApp.\n\nلإعادة الربط، افتح لوحة التحكم وامسح رمز الـ QR مرة أخرى.\n\nشكراً لاستخدامك Wavixa."
+        );
+    }
+
+    /**
+     * Send a security/fraud alert to the operations recipient.
+     */
+    public static function sendSecurityAlert(string $to, string $eventType, string $summary, string $legacyText): bool
+    {
+        if (SystemMetaWhatsAppService::sendSecurityAlert($to, $eventType, $summary)) {
+            return true;
+        }
+
+        return self::legacyFallbackEnabled() && self::sendMessage($to, $legacyText);
+    }
+
+    /**
+     * Send a message-delivery failure alert to the operations recipient.
+     */
+    public static function sendDeliveryFailureAlert(string $to, string $messageId, string $targetPhone, string $reason, string $legacyText): bool
+    {
+        if (SystemMetaWhatsAppService::sendDeliveryFailureAlert($to, $messageId, $targetPhone, $reason)) {
+            return true;
+        }
+
+        return self::legacyFallbackEnabled() && self::sendMessage($to, $legacyText);
+    }
+
+    /**
+     * Send an operational incident alert to the operations recipient.
+     */
+    public static function sendSystemIncidentAlert(string $to, string $incidentType, string $summary, string $legacyText): bool
+    {
+        if (SystemMetaWhatsAppService::sendSystemIncidentAlert($to, $incidentType, $summary)) {
+            return true;
+        }
+
+        return self::legacyFallbackEnabled() && self::sendMessage($to, $legacyText);
+    }
+
+    private static function legacyFallbackEnabled(): bool
+    {
+        return (bool) config('meta.system_legacy_fallback', true);
     }
 }

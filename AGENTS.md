@@ -286,6 +286,26 @@ external callers (suqlive backend via /api/public/meta/send-template) keep
 working unchanged. `message_template_status_update` webhook syncs approval
 status into `meta_test_templates` automatically.
 
+### Terminal template variables + suqlive order notices (2026-12-25)
+
+Meta rejects any template whose BODY starts or ends with a variable
+(error subcode `2388299`, «Variables can't be at the start or end of the
+template»). Trailing whitespace/newlines and even punctuation after the final
+variable do NOT count — append real fixed text. This is why
+`order_confirmed_notice` ends `{{6}} في أي وقت` instead of bare `{{6}}`;
+`order_cancelled_notice` needed no alteration. Both are BODY-only, UTILITY,
+`ar`, and were created ONLY on the correct suqlive account: user 164,
+local WABA `70` / Meta WABA `1667645217622781`, local phone `66` /
+Meta phone `1204142629444705` (`+20 11 16422782`). Do not confuse this with
+the admin-owned local WABA id `66` or sibling WABA `69` (billing broken).
+
+A self-terminating approval watcher was left at
+`backend/storage/app/meta_template_sync_monitor.php` (log:
+`backend/storage/logs/meta_template_sync_monitor.log`, pid file beside it).
+It polls only WABA 70 every 5 minutes for up to 48h, upserts the two exact
+template names into `meta_test_templates`, and verifies the key-31 public
+`/api/public/meta/templates` view once both leave PENDING.
+
 ### Order-confirmation template fallback (2026-12-14)
 
 `/api/public/meta/send-order-confirmation` used to send interactive buttons
@@ -1620,3 +1640,50 @@ through the public API:
 - Text «1»/«2» replies are NOT mapped for API cards (bot may still answer
   them as chat) — buttons only.
 - Key for suqlive: api_keys id 30 (user 164, meta_phone_number_id 65).
+
+## Meta message pricing calculator (2026-12-25)
+
+`/message-calculator` is the authenticated Meta message-cost calculator. Its data lives in
+`frontend/src/data/metaPricing.js` and was generated verbatim from Meta's current official
+USD rate card and volume-tier workbooks effective **2026-10-01** (47 markets; the generated
+file was byte-compared against a regeneration from the live CSV/XLSX downloads). Utility,
+authentication, and authentication-international prices use progressive monthly volume tiers
+(`frontend/src/utils/metaPricing.js`); marketing/service use list rates. Service messages have
+a 1,000 free-message monthly allowance per sending phone number. The WhatsApp recharge CTA
+prefills the estimate to company number `201035649873`.
+
+## Company WhatsApp contact number (2026-12-25)
+
+Customer-facing WhatsApp contact links use `+201035649873` (`frontend/src/config/company.js`;
+local display `01035649873`). Do not confuse this contact number with the **system sender**:
+`system_whatsapp_phone_number=201024520482` remains the admin-owned unofficial sender for OTP/
+system traffic until the official-template migration is complete. Fraud-alert delivery now uses
+`FraudDetectionService::ADMIN_PHONE = +201035649873`; historical logs, campaign recipient files,
+and old engine test fixtures still contain the legacy numbers and are not contact placements.
+
+## Platform system Meta templates (2026-12-25)
+
+Wavixa's official system sender is local phone 67 / Meta phone `1540303275826099`
+(`+20 10 35649873`) on local WABA 71 / Meta WABA `915253161578164`. `SystemMetaWhatsAppService`
+sends platform-paid system templates with `META_SYSTEM_USER_TOKEN`, deliberately bypassing the
+customer wallet debit in `MetaTestMessagingService`. `SystemWhatsAppService` is now official-first:
+OTP uses `wavixa_otp_verify` (AUTHENTICATION), empty-balance uses `wavixa_balance_depleted`
+(UTILITY), and device-disconnect uses `wavixa_device_disconnected` (UTILITY); the legacy admin
+sender remains a controlled fallback while `meta.system_legacy_fallback` is true.
+
+Five UTILITY templates were created on WABA 71 and are pending Meta review:
+`wavixa_balance_depleted`, `wavixa_device_disconnected`, `wavixa_security_notice_u`,
+`wavixa_delivery_failure_notice_u`, and `wavixa_system_incident_notice_u`. Creating the
+AUTHENTICATION template is blocked by Meta error code 10/subcode 2388185 because the Wavixa
+business is unverified and still below Meta's authentication-template messaging eligibility gate;
+verification alone may not be enough if the WABA remains in the starting tier. The hourly scheduler
+runs `php artisan meta-test:sync-system-templates --create`, so creation/status sync retries
+automatically after Meta unlocks the category. OTP parameter values are masked in
+`meta_test_api_logs` by `MetaTestGraphClient::maskOtpTemplatePayload`.
+
+At the owner's request the obsolete admin-owned test/demo/marketing templates were removed from
+the local template list; `wavixa_demo_v1` was also deleted remotely. The other legacy WABAs are
+inaccessible because their embedded-signup tokens are expired and the system user lacks asset
+permission, so their remote Meta-side deletion requires a fresh authorized Meta connection. Do not
+resurface user 17 templates outside WABA 71 unless the owner explicitly reauthorizes those legacy
+accounts. Customer/user-164 suqlive templates are unrelated and must not be deleted.

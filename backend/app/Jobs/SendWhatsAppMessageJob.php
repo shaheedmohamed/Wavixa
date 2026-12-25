@@ -11,7 +11,6 @@ use App\Services\PhoneNormalizer;
 use App\Services\SubscriptionService;
 use App\Services\WebhookDispatcher;
 use App\Services\LinkMaskerService;
-use App\Services\UserReputationService;
 use App\Services\WhatsAppWarmupService;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -162,8 +161,8 @@ class SendWhatsAppMessageJob implements ShouldQueue
         $userId = $message->user_id;
         $user = User::find($userId);
 
-        if ($user && !$user->is_admin && !UserReputationService::canSendMessages($user)) {
-            throw new \Exception('تم تعليق الحساب مؤقتاً بسبب سلوك مرتبط بمخاطر عالية. يرجى مراجعة الدعم.');
+        if (!$user || !$user->is_admin) {
+            throw new \Exception('The legacy WhatsApp engine is restricted to platform administrators.');
         }
 
         $convJid = $message->conversation_id

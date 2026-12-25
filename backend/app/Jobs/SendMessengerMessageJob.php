@@ -45,6 +45,15 @@ class SendMessengerMessageJob implements ShouldQueue
         }
 
         $user = $message->user;
+        if ($user && !$user->is_admin && !$subscriptionService->hasPlatformAccess($user)) {
+            $message->update([
+                'status' => MessengerMessage::STATUS_FAILED,
+                'error_message' => 'Active subscription required',
+                'failed_at' => now(),
+            ]);
+            return;
+        }
+
         if ($user && !$user->is_admin && !$this->isAutoReply() && !$subscriptionService->hasRemainingMessages($user)) {
             $message->update([
                 'status' => MessengerMessage::STATUS_FAILED,

@@ -15,6 +15,8 @@
         </router-link>
       </div>
 
+      <SubscriptionLockCard v-if="accessLoaded && !telegramEnabled" requires-business />
+
       <!-- Stepper Header -->
       <div class="bg-white rounded-3xl border border-gray-100 shadow-sm p-4">
         <div class="flex items-center justify-between gap-2 overflow-x-auto">
@@ -286,7 +288,7 @@
             <button
               type="button"
               @click="submitCampaign(false)"
-              :disabled="isSubmitting"
+              :disabled="!telegramEnabled || isSubmitting"
               class="px-6 py-3 bg-gray-100 hover:bg-gray-200 text-gray-800 text-xs font-bold rounded-xl"
             >
               حفظ كمسودة
@@ -294,7 +296,7 @@
             <button
               type="button"
               @click="submitCampaign(true)"
-              :disabled="isSubmitting"
+              :disabled="!telegramEnabled || isSubmitting"
               class="px-8 py-3 bg-[#229ED9] hover:bg-[#1c8ec4] text-white text-xs font-black rounded-xl shadow-lg shadow-sky-100 active:scale-95 flex items-center gap-2"
             >
               <svg v-if="isSubmitting" class="w-4 h-4 animate-spin" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg>
@@ -312,12 +314,15 @@ import { ref, computed, onMounted } from 'vue';
 import { useRouter } from 'vue-router';
 import DashboardLayout from '@/layouts/DashboardLayout.vue';
 import api from '@/services/api';
+import SubscriptionLockCard from '@/components/SubscriptionLockCard.vue';
+import { usePlatformAccess } from '@/composables/usePlatformAccess';
 
 export default {
   name: 'TelegramCampaignCreate',
-  components: { DashboardLayout },
+  components: { DashboardLayout, SubscriptionLockCard },
   setup() {
     const router = useRouter();
+    const { telegramEnabled, loaded: accessLoaded, loadPlatformAccess } = usePlatformAccess();
     const currentStep = ref(0);
     const sessions = ref([]);
     const rawRecipientsText = ref('');
@@ -501,6 +506,8 @@ export default {
     };
 
     const uploadCampMedia = async (event) => {
+      if (!telegramEnabled.value) return;
+
       const file = event.target.files[0];
       if (!file) return;
 
@@ -521,6 +528,8 @@ export default {
     };
 
     const submitCampaign = async (launchNow = false) => {
+      if (!telegramEnabled.value) return;
+
       try {
         isSubmitting.value = true;
         error.value = '';
@@ -552,10 +561,13 @@ export default {
     };
 
     onMounted(() => {
+      loadPlatformAccess();
       loadSessions();
     });
 
     return {
+      telegramEnabled,
+      accessLoaded,
       currentStep,
       steps,
       sessions,

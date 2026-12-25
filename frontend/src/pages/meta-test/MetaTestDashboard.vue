@@ -81,6 +81,7 @@
 import { ref, onMounted, computed } from 'vue';
 import metaTest from '@/services/metaTest';
 import { isRTL, t } from '@/i18n';
+import { companyWhatsAppUrl } from '@/config/company';
 
 const loading = ref(true);
 const error = ref(null);
@@ -90,7 +91,7 @@ const whatsappUrl = computed(() => {
   const text = isRTL.value
     ? 'مرحبًا، محتاج مساعدة في ربط حساب WhatsApp Business (Meta) في منصة Wavixa'
     : 'Hi, I need help connecting my WhatsApp Business (Meta) account on Wavixa';
-  return `https://wa.me/201011679726?text=${encodeURIComponent(text)}`;
+  return companyWhatsAppUrl(text);
 });
 
 const connectionColor = computed(() => {

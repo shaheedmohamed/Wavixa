@@ -1,11 +1,18 @@
 <template>
   <div>
     <div class="flex items-center justify-between mb-4">
-      <h2 class="text-2xl font-bold text-gray-900 tracking-tight">{{ t('meta.numbers.title') }}</h2>
+      <div>
+        <h2 class="text-2xl font-bold text-gray-900 tracking-tight">{{ t('meta.numbers.title') }}</h2>
+        <p v-if="!isAdmin" class="text-xs font-bold mt-1" :class="atMetaNumberLimit ? 'text-amber-600' : 'text-gray-400'">
+          {{ isRTL ? `أرقام Meta المستخدمة: ${numbers.length} من ${metaNumberLimit}` : `Meta numbers used: ${numbers.length} of ${metaNumberLimit}` }}
+          <router-link v-if="atMetaNumberLimit" to="/subscription" class="underline text-indigo-600">{{ isRTL ? 'ترقية' : 'Upgrade' }}</router-link>
+        </p>
+      </div>
       <div class="flex gap-2">
         <button
-          @click="addModal = true"
-          class="px-3 py-2 bg-emerald-600 text-white text-sm font-bold rounded-xl hover:bg-emerald-700"
+          @click="openAddModal"
+          :disabled="atMetaNumberLimit"
+          class="px-3 py-2 bg-emerald-600 disabled:opacity-50 disabled:cursor-not-allowed text-white text-sm font-bold rounded-xl hover:bg-emerald-700"
         >
           + Add Number
         </button>
@@ -51,13 +58,13 @@
             <td class="px-3 py-2">
               <div class="flex gap-1.5">
                 <button
-                  v-if="['PENDING', 'UNVERIFIED'].includes(phone.status)"
+                  v-if="['PENDING', 'UNVERIFIED'].includes(phone.status) && isPhoneWithinLimit(phone)"
                   @click="openVerify(phone)"
                   class="px-2.5 py-1 bg-amber-50 text-amber-700 border border-amber-200 rounded-lg text-xs font-bold hover:bg-amber-100"
                 >{{ t('meta.numbers.verify') }}
                 </button>
                 <button
-                  v-if="phone.status === 'VERIFIED'"
+                  v-if="phone.status === 'VERIFIED' && isPhoneWithinLimit(phone)"
                   @click="registerPhone(phone)"
                   class="px-2.5 py-1 bg-indigo-50 text-indigo-700 border border-indigo-200 rounded-lg text-xs font-bold hover:bg-indigo-100"
                 >
@@ -113,7 +120,7 @@
 
         <div class="flex gap-2 justify-end">
           <button @click="addModal = false" class="px-4 py-2 text-sm font-bold text-slate-500 hover:text-slate-700">{{ t('meta.common.cancel') }}</button>
-          <button @click="addNumber" :disabled="adding" class="px-4 py-2 bg-emerald-600 text-white text-sm font-bold rounded-xl hover:bg-emerald-700 disabled:opacity-50">
+          <button @click="addNumber" :disabled="atMetaNumberLimit || adding" class="px-4 py-2 bg-emerald-600 text-white text-sm font-bold rounded-xl hover:bg-emerald-700 disabled:opacity-50">
             {{ adding ? t('meta.numbers.adding') : t('meta.numbers.add_btn') }}
           </button>
         </div>
@@ -154,10 +161,12 @@
 </template>
 
 <script setup>
-import { ref, onMounted } from 'vue';
+import { ref, computed, onMounted } from 'vue';
 import metaTest from '@/services/metaTest';
-import { t } from '@/i18n';
+import { t, isRTL } from '@/i18n';
+import { usePlatformAccess } from '@/composables/usePlatformAccess';
 
+const { metaNumberLimit, isAdmin, loadPlatformAccess } = usePlatformAccess();
 const loading = ref(true);
 const syncing = ref(false);
 const error = ref(null);
@@ -177,6 +186,25 @@ const sendingCode = ref(false);
 const verifying = ref(false);
 const verifyError = ref(null);
 const verifyMsg = ref(null);
+
+const atMetaNumberLimit = computed(() =>
+  !isAdmin.value && numbers.value.length >= Number(metaNumberLimit.value || 1)
+);
+
+const allowedPhoneIds = computed(() => {
+  if (isAdmin.value) return new Set(numbers.value.map((phone) => phone.id));
+  const limit = Number(metaNumberLimit.value || 1);
+  return new Set([...numbers.value].sort((a, b) => a.id - b.id).slice(0, limit).map((phone) => phone.id));
+});
+
+function isPhoneWithinLimit(phone) {
+  return isAdmin.value || allowedPhoneIds.value.has(phone.id);
+}
+
+function openAddModal() {
+  if (atMetaNumberLimit.value) return;
+  addModal.value = true;
+}
 
 function statusBadge(status) {
   return {
@@ -218,6 +246,8 @@ async function sync() {
 }
 
 async function addNumber() {
+  if (atMetaNumberLimit.value) return;
+
   adding.value = true;
   addError.value = null;
   try {
@@ -241,6 +271,8 @@ function openVerify(phone) {
 }
 
 async function sendCode(method) {
+  if (!isPhoneWithinLimit(verifyModal.value)) return;
+
   sendingCode.value = true;
   verifyError.value = null;
   verifyMsg.value = null;
@@ -256,6 +288,8 @@ async function sendCode(method) {
 }
 
 async function submitVerify() {
+  if (!isPhoneWithinLimit(verifyModal.value)) return;
+
   verifying.value = true;
   verifyError.value = null;
   try {
@@ -286,6 +320,8 @@ async function removePhone(phone) {
 }
 
 async function registerPhone(phone) {
+  if (!isPhoneWithinLimit(phone)) return;
+
   try {
     const res = await metaTest.registerPhone(phone.id);
     if (!res.success) throw new Error(res.message);
@@ -295,5 +331,5 @@ async function registerPhone(phone) {
   }
 }
 
-onMounted(() => { load(); loadWabas(); });
+onMounted(() => { loadPlatformAccess(); load(); loadWabas(); });
 </script>

@@ -156,8 +156,8 @@ const endpoints = computed(() => [
     title_en: 'Create Onboarding Session',
     method: 'POST',
     url: '/public/meta/onboarding-sessions',
-    badge_ar: 'شركاء',
-    badge_en: 'Partners',
+    badge_ar: 'ربط العملاء',
+    badge_en: 'Client onboarding',
     description_ar: 'ينشئ رابط ربط مستضاف — ابعته لعميلك. العميل يفتحه ويكمّل تسجيل Meta الرسمي. يتطلب meta.onboard.',
     description_en: 'Mints a hosted onboarding link — send it to your client. They open it and complete official Meta signup. Requires meta.onboard.',
     headers: metaHeaders,
@@ -178,8 +178,8 @@ const endpoints = computed(() => [
     title_en: 'List Sessions',
     method: 'GET',
     url: '/public/meta/onboarding-sessions',
-    badge_ar: 'شركاء',
-    badge_en: 'Partners',
+    badge_ar: 'ربط العملاء',
+    badge_en: 'Client onboarding',
     description_ar: 'يعيد آخر 100 جلسة ربط على المفتاح — الحالة، الرقم المسجّل، وصرف الشهر الفعلي لكل عميل (spend.month_to_date).',
     description_en: 'Returns the key\'s last 100 sessions — status, registered number, and each client\'s real month-to-date spend (spend.month_to_date).',
     headers: metaHeaders,
@@ -194,8 +194,8 @@ const endpoints = computed(() => [
     title_en: 'Session Status (poll)',
     method: 'GET',
     url: '/public/meta/onboarding-sessions/{id}',
-    badge_ar: 'شركاء',
-    badge_en: 'Partners',
+    badge_ar: 'ربط العملاء',
+    badge_en: 'Client onboarding',
     description_ar: 'poll حتى status = completed — ترجع display_number + meta_phone_number_id + waba_id + spend.',
     description_en: 'Poll until status = completed — returns display_number + meta_phone_number_id + waba_id + spend.',
     headers: metaHeaders,
@@ -210,8 +210,8 @@ const endpoints = computed(() => [
     title_en: 'Cancel Session',
     method: 'DELETE',
     url: '/public/meta/onboarding-sessions/{id}',
-    badge_ar: 'شركاء',
-    badge_en: 'Partners',
+    badge_ar: 'ربط العملاء',
+    badge_en: 'Client onboarding',
     description_ar: 'يعطّل لينك لم يُستخدم. الجلسات المكتملة لا تُلغى.',
     description_en: 'Kills an unused link. Completed sessions cannot be cancelled.',
     headers: metaHeaders,
@@ -233,10 +233,10 @@ const endpoints = computed(() => [
     headers: metaHeaders,
     parameters: [
       { name: 'to', type: 'string', required: true, description_ar: 'رقم المستلم بكود الدولة', description_en: 'Recipient with country code', placeholder: '201012345678' },
-      { name: 'template', type: 'string', required: true, description_ar: 'اسم/معرف قالب معتمد على WABA العميل', description_en: 'Approved template on the client WABA', placeholder: 'hello_world' },
+      { name: 'template', type: 'string', required: true, description_ar: 'اسم/معرف قالب معتمد على WABA العميل', description_en: 'Approved template on the client WABA', placeholder: 'your_approved_template' },
       { name: 'phone_number_id', type: 'string', required: true, description_ar: 'meta_phone_number_id للعميل', description_en: 'Client meta_phone_number_id', placeholder: '1042…' },
     ],
-    requestExample: { to: '201012345678', template: 'hello_world', phone_number_id: '1042…' },
+    requestExample: { to: '201012345678', template: 'your_approved_template', phone_number_id: '1042…' },
     responseExample: { success: true, data: { id: 1201, meta_message_id: 'wamid.HBgM…', status: 'sent' } },
     errors: [{ status: 403, message_ar: 'المفتاح يحتاج meta.send', message_en: 'Key needs meta.send' }],
   },
@@ -269,7 +269,7 @@ curl ${baseUrl.value}/public/meta/onboarding-sessions/12 \\
 # 4) send on the client's number
 curl -X POST ${baseUrl.value}/public/meta/send-template \\
   -H "X-API-Key: $WAVIXA_KEY" -H "Content-Type: application/json" \\
-  -d '{"to":"2010XXXXXXX","template":"hello_world","phone_number_id":"1042…"}'`,
+  -d '{"to":"2010XXXXXXX","template":"your_approved_template","phone_number_id":"1042…"}'`,
 
   php: `<?php
 $key = 'wav_…';
@@ -303,7 +303,7 @@ if ($status['status'] === 'completed') {
         CURLOPT_HTTPHEADER => ["X-API-Key: $key", 'Content-Type: application/json'],
         CURLOPT_POSTFIELDS => json_encode([
             'to' => '2010XXXXXXX',
-            'template' => 'hello_world',
+            'template' => 'your_approved_template',
             'phone_number_id' => $clientPhoneId,
         ]),
     ]);
@@ -334,7 +334,7 @@ if (st.status === 'completed') {
     method: 'POST', headers: h,
     body: JSON.stringify({
       to: '2010XXXXXXX',
-      template: 'hello_world',
+      template: 'your_approved_template',
       phone_number_id: st.meta_phone_number_id,
     }),
   });

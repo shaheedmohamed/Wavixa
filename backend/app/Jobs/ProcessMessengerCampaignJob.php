@@ -52,8 +52,19 @@ class ProcessMessengerCampaignJob implements ShouldQueue
                 break;
             }
 
+            if ($user && !$subscriptionService->hasPlatformAccess($user)) {
+                $campaign->update([
+                    'status' => MessengerCampaign::STATUS_PAUSED,
+                    'error_message' => 'Paused: active subscription required.',
+                ]);
+                break;
+            }
+
             if ($user && !$subscriptionService->hasRemainingMessages($user)) {
-                $campaign->update(['status' => MessengerCampaign::STATUS_PAUSED]);
+                $campaign->update([
+                    'status' => MessengerCampaign::STATUS_PAUSED,
+                    'error_message' => 'Paused: out of message credits.',
+                ]);
                 break;
             }
 

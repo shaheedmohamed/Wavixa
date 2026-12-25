@@ -8,11 +8,13 @@
           <p class="text-gray-500 text-sm">{{ campaign.page?.page_name }} | {{ campaign.status }}</p>
         </div>
         <div class="flex gap-2">
-          <button v-if="campaign.status === 'running'" @click="pause" class="px-5 py-2 bg-amber-50 text-amber-700 text-xs font-black rounded-xl border border-amber-100 hover:bg-amber-100">إيقاف</button>
-          <button v-if="campaign.status === 'paused'" @click="resume" class="px-5 py-2 bg-emerald-50 text-emerald-700 text-xs font-black rounded-xl border border-emerald-100 hover:bg-emerald-100">استئناف</button>
-          <button @click="resendFailed" :disabled="campaign.failed_count === 0" class="px-5 py-2 bg-blue-50 text-blue-700 text-xs font-black rounded-xl border border-blue-100 hover:bg-blue-100 disabled:opacity-50">إعادة الفاشل</button>
+          <button v-if="hasPlatformAccess && campaign.status === 'running'" @click="pause" class="px-5 py-2 bg-amber-50 text-amber-700 text-xs font-black rounded-xl border border-amber-100 hover:bg-amber-100">إيقاف</button>
+          <button v-if="hasPlatformAccess && campaign.status === 'paused'" @click="resume" class="px-5 py-2 bg-emerald-50 text-emerald-700 text-xs font-black rounded-xl border border-emerald-100 hover:bg-emerald-100">استئناف</button>
+          <button v-if="hasPlatformAccess" @click="resendFailed" :disabled="campaign.failed_count === 0" class="px-5 py-2 bg-blue-50 text-blue-700 text-xs font-black rounded-xl border border-blue-100 hover:bg-blue-100 disabled:opacity-50">إعادة الفاشل</button>
         </div>
       </div>
+
+      <SubscriptionLockCard v-if="accessLoaded && !hasPlatformAccess" />
 
       <div class="grid grid-cols-2 md:grid-cols-5 gap-4">
         <div class="bg-white p-4 rounded-2xl border border-gray-100 shadow-sm"><p class="text-[10px] font-bold text-gray-400 uppercase">إجمالي</p><p class="text-xl font-black text-gray-900">{{ campaign.total_recipients }}</p></div>
@@ -72,12 +74,14 @@
 import { ref, onMounted } from 'vue';
 import { useRoute } from 'vue-router';
 import DashboardLayout from '@/layouts/DashboardLayout.vue';
+import SubscriptionLockCard from '@/components/SubscriptionLockCard.vue';
+import { usePlatformAccess } from '@/composables/usePlatformAccess';
 import api from '@/services/api';
 import { t } from '@/i18n';
 
 export default {
   name: 'MessengerCampaignShow',
-  components: { DashboardLayout },
+  components: { DashboardLayout, SubscriptionLockCard },
   setup() {
     const route = useRoute();
     const id = route.params.id;
@@ -85,6 +89,7 @@ export default {
     const recipients = ref([]);
     const loadingRecipients = ref(false);
     const statusFilter = ref('');
+    const { hasPlatformAccess, loaded: accessLoaded, loadPlatformAccess } = usePlatformAccess();
 
     const loadCampaign = async () => {
       try {
@@ -104,9 +109,9 @@ export default {
 
     const refresh = async () => { await loadCampaign(); await loadRecipients(); };
 
-    const pause = async () => { await api.post(`/messenger/campaigns/${id}/pause`); await refresh(); };
-    const resume = async () => { await api.post(`/messenger/campaigns/${id}/resume`); await refresh(); };
-    const resendFailed = async () => { await api.post(`/messenger/campaigns/${id}/resend-failed`); await refresh(); };
+    const pause = async () => { if (!hasPlatformAccess.value) return; await api.post(`/messenger/campaigns/${id}/pause`); await refresh(); };
+    const resume = async () => { if (!hasPlatformAccess.value) return; await api.post(`/messenger/campaigns/${id}/resume`); await refresh(); };
+    const resendFailed = async () => { if (!hasPlatformAccess.value) return; await api.post(`/messenger/campaigns/${id}/resend-failed`); await refresh(); };
 
     const statusClass = (status) => ({
       pending: 'bg-gray-100 text-gray-600',
@@ -117,9 +122,9 @@ export default {
 
     const formatDate = (d) => d ? new Date(d).toLocaleDateString('ar-EG') : '-';
 
-    onMounted(() => { loadCampaign(); loadRecipients(); });
+    onMounted(() => { loadPlatformAccess(); loadCampaign(); loadRecipients(); });
 
-    return { campaign, recipients, loadingRecipients, statusFilter, loadRecipients, pause, resume, resendFailed, statusClass, formatDate, t };
+    return { campaign, recipients, loadingRecipients, statusFilter, hasPlatformAccess, accessLoaded, loadRecipients, pause, resume, resendFailed, statusClass, formatDate, t };
   },
 };
 </script>

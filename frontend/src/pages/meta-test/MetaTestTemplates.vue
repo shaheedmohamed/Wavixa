@@ -4,6 +4,7 @@
       <h2 class="text-2xl font-bold text-gray-900 tracking-tight">{{ t('meta.templates.title') }}</h2>
       <div class="flex items-center gap-2">
         <button
+          v-if="hasPlatformAccess"
           @click="showForm = !showForm"
           class="px-3 py-2 bg-green-600 text-white text-sm font-bold rounded-xl hover:bg-green-700"
         >
@@ -11,7 +12,7 @@
         </button>
         <button
           @click="sync"
-          :disabled="syncing"
+          :disabled="!hasPlatformAccess || syncing"
           class="px-3 py-2 bg-indigo-600 text-white text-sm font-bold rounded-xl hover:bg-indigo-700 disabled:opacity-50"
         >
           {{ syncing ? t('meta.common.syncing') : t('meta.common.sync') }}
@@ -64,7 +65,7 @@
         <div v-if="createError" class="text-red-600 text-sm">{{ createError }}</div>
         <button
           @click="create"
-          :disabled="creating"
+          :disabled="!hasPlatformAccess || creating"
           class="px-4 py-2 bg-indigo-600 text-white text-sm font-bold rounded-xl hover:bg-indigo-700 disabled:opacity-50"
         >
           {{ creating ? t('meta.templates.creating') : t('meta.templates.create_btn') }}
@@ -102,7 +103,9 @@
 import { ref, onMounted } from 'vue';
 import metaTest from '@/services/metaTest';
 import { t } from '@/i18n';
+import { usePlatformAccess } from '@/composables/usePlatformAccess';
 
+const { hasPlatformAccess, loadPlatformAccess } = usePlatformAccess();
 const loading = ref(true);
 const syncing = ref(false);
 const creating = ref(false);
@@ -144,6 +147,8 @@ async function load() {
 }
 
 async function sync() {
+  if (!hasPlatformAccess.value) return;
+
   syncing.value = true;
   error.value = null;
   try {
@@ -157,6 +162,8 @@ async function sync() {
 }
 
 async function create() {
+  if (!hasPlatformAccess.value) return;
+
   createError.value = null;
   creating.value = true;
 
@@ -212,5 +219,5 @@ async function create() {
   }
 }
 
-onMounted(load);
+onMounted(() => { loadPlatformAccess(); load(); });
 </script>

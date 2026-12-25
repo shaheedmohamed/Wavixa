@@ -19,8 +19,24 @@
         <!-- QR Code Card -->
         <div class="bg-white rounded-3xl border border-gray-100 shadow-sm overflow-hidden flex flex-col items-center justify-center p-8 min-h-[440px] text-center space-y-6">
           
+          <!-- Access loading / subscription lock -->
+          <div v-if="!accessLoaded" class="space-y-6 py-12">
+            <div class="w-20 h-20 bg-sky-50 text-[#229ED9] rounded-3xl flex items-center justify-center mx-auto shadow-2xs">
+              <svg class="w-10 h-10 animate-spin" fill="none" viewBox="0 0 24 24">
+                <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+              </svg>
+            </div>
+            <div class="space-y-2">
+              <h3 class="text-base font-black text-gray-900">جاري فحص صلاحية Telegram...</h3>
+              <p class="text-xs text-gray-400 font-medium">لحظات ونجهز الحالة المناسبة لحسابك</p>
+            </div>
+          </div>
+
+          <SubscriptionLockCard v-else-if="!telegramEnabled" requires-business class="w-full text-right" />
+
           <!-- Already Connected Alert -->
-          <div v-if="connectionStatus === 'connected'" class="space-y-4 py-8 animate-in zoom-in-95 duration-300">
+          <div v-else-if="connectionStatus === 'connected'" class="space-y-4 py-8 animate-in zoom-in-95 duration-300">
             <div class="w-20 h-20 bg-emerald-50 text-emerald-600 rounded-full flex items-center justify-center mx-auto shadow-sm">
               <svg class="w-10 h-10" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M5 13l4 4L19 7" /></svg>
             </div>
@@ -142,12 +158,15 @@ import { ref, onMounted, onUnmounted } from 'vue';
 import { useRouter } from 'vue-router';
 import DashboardLayout from '@/layouts/DashboardLayout.vue';
 import api from '@/services/api';
+import SubscriptionLockCard from '@/components/SubscriptionLockCard.vue';
+import { usePlatformAccess } from '@/composables/usePlatformAccess';
 
 export default {
   name: 'TelegramConnect',
-  components: { DashboardLayout },
+  components: { DashboardLayout, SubscriptionLockCard },
   setup() {
     const router = useRouter();
+    const { telegramEnabled, loaded: accessLoaded, loadPlatformAccess } = usePlatformAccess();
     const qrCode = ref(null);
     const connectionStatus = ref('disconnected');
     const phoneNumber = ref('');
@@ -155,6 +174,8 @@ export default {
     let pollInterval = null;
 
     const requestQr = async (force = false) => {
+      if (!telegramEnabled.value) return;
+
       try {
         isLoading.value = true;
         const res = await api.post(`/telegram/connect${force ? '?force=true' : ''}`);
@@ -198,6 +219,9 @@ export default {
     };
 
     onMounted(async () => {
+      await loadPlatformAccess();
+      if (!telegramEnabled.value) return;
+
       await requestQr();
       pollInterval = setInterval(pollStatus, 2000);
     });
@@ -207,6 +231,8 @@ export default {
     });
 
     return {
+      telegramEnabled,
+      accessLoaded,
       qrCode,
       connectionStatus,
       phoneNumber,

@@ -134,7 +134,7 @@ class VoiceAIService
 - Do not treat slang, typos, or informal phrasing as errors. Do not correct the user.
 - Do not switch to another language unless the user clearly does.
 - Maintain conversation context across multiple turns. Refer back to previous topics when the user says 'طب', 'كمان', 'ده', 'دي', 'هو', 'هي', etc.
-- Numbers and product names like Wavixa, WhatsApp, API, QR Code, Webhook, Starter, Pro, Business, OTP, Auto Reply, Campaigns should be understood and pronounced clearly in the chosen language.";
+- Numbers and product names like Wavixa, WhatsApp, Meta API, Meta Basic, Meta Growth, Meta Business, OTP, Auto Reply, Campaigns should be understood and pronounced clearly in the chosen language.";
 
         $business = trim($user->autoReply?->ai_business_info ?? '');
         if ($business !== '') {

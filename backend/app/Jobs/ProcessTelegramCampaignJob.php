@@ -50,7 +50,7 @@ class ProcessTelegramCampaignJob implements ShouldQueue
                 break;
             }
 
-            if ($user && !$subscriptionService->hasRemainingMessages($user)) {
+            if ($user && (!$subscriptionService->hasPlatformAccess($user) || !$subscriptionService->allowsTelegram($user) || !$subscriptionService->hasRemainingMessages($user))) {
                 $campaign->update(['status' => TelegramCampaign::STATUS_PAUSED]);
                 break;
             }

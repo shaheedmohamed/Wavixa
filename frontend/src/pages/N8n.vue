@@ -267,10 +267,7 @@ const form = ref({
   api_key: '',
 });
 
-const isPro = computed(() => {
-  const plan = subscription.value?.plan?.name?.toLowerCase() || user.value?.subscription_plan?.toLowerCase();
-  return plan === 'pro';
-});
+const isPro = computed(() => user.value?.is_admin === true);
 
 const statusLabel = computed(() => {
   const labels = isRTL.value ? {

@@ -6,7 +6,7 @@
       @skip="skipTour"
     />
     <!-- Sidebar -->
-    <aside 
+    <aside
       class="fixed inset-y-0 z-50 w-64 max-w-[85vw] bg-white transition-all duration-300 transform lg:translate-x-0 shadow-sm"
       :class="[
         isRTL ? 'right-0 border-l border-slate-200/80' : 'left-0 border-r border-slate-200/80',
@@ -25,7 +25,7 @@
             <div class="flex flex-col">
               <div class="flex items-center gap-1.5">
                 <span class="text-base font-black tracking-tight text-slate-900">Wavixa</span>
-                <span class="text-[9px] font-extrabold px-1.5 py-0.2 rounded-md bg-indigo-50 text-indigo-700 border border-indigo-100/70 uppercase">PRO</span>
+                <span class="text-[9px] font-extrabold px-1.5 py-0.2 rounded-md bg-indigo-50 text-indigo-700 border border-indigo-100/70 uppercase">META</span>
               </div>
               <span class="text-[10px] font-semibold text-slate-400 -mt-0.5">{{ t('common.brand_tagline') }}</span>
             </div>
@@ -68,7 +68,7 @@
             <!-- Items -->
             <template v-for="item in section.items" :key="item.path">
               <a
-                v-if="!item.pro || isPro"
+                v-if="!item.pro || isPro || user?.is_admin"
                 :href="item.disabled ? undefined : item.path"
                 @click.prevent="handleNav(item)"
                 :aria-disabled="item.disabled"
@@ -83,18 +83,18 @@
                 ]"
               >
                 <!-- Active Indicator Bar -->
-                <span 
-                  v-if="isActive(item.path)" 
+                <span
+                  v-if="isActive(item.path)"
                   class="absolute top-2 bottom-2 w-1 rounded-full bg-indigo-600"
                   :class="isRTL ? 'right-1' : 'left-1'"
                 ></span>
 
                 <!-- Icon Container -->
-                <span 
+                <span
                   class="w-6 h-6 flex items-center justify-center rounded-lg transition-all shrink-0"
                   :class="[
-                    isActive(item.path) 
-                      ? 'bg-indigo-600 text-white shadow-xs' 
+                    isActive(item.path)
+                      ? 'bg-indigo-600 text-white shadow-xs'
                       : (item.disabled ? 'text-slate-400 bg-slate-100' : 'text-slate-400 group-hover:text-indigo-600 group-hover:bg-indigo-50/60 bg-slate-50')
                   ]"
                 >
@@ -146,7 +146,7 @@
                 <span class="text-[9px] font-black uppercase tracking-wider" :class="outOfCredits ? 'text-red-700' : 'text-slate-500'">{{ t('common.current_plan') }}</span>
               </div>
               <span class="text-[9px] font-black px-1.5 py-0.5 rounded-md uppercase" :class="outOfCredits ? 'bg-red-100 text-red-700 border border-red-200' : 'bg-indigo-50 text-indigo-700 border border-indigo-100'">
-                {{ subscription?.plan?.name || user?.subscription_plan || t('common.free') }}
+                {{ subscription?.plan?.name || t('common.free') }}
               </span>
             </div>
 
@@ -155,9 +155,9 @@
               <span class="text-[9px] font-semibold text-slate-400">{{ t('common.remaining_messages') }}</span>
             </div>
 
-            <router-link 
-              to="/subscription" 
-              class="block w-full text-center py-1.5 text-white text-[11px] font-black rounded-lg transition-all shadow-xs hover:shadow active:scale-98" 
+            <router-link
+              to="/subscription"
+              class="block w-full text-center py-1.5 text-white text-[11px] font-black rounded-lg transition-all shadow-xs hover:shadow active:scale-98"
               :class="outOfCredits ? 'bg-red-600 hover:bg-red-700' : 'bg-indigo-600 hover:bg-indigo-700'"
             >
               {{ outOfCredits ? t('common.buy_credits_now') : t('common.upgrade_plan') }}
@@ -204,19 +204,19 @@
           <!-- Global Search -->
           <div data-tour="search" class="hidden md:flex items-center bg-slate-100/80 rounded-full px-3.5 py-1.5 w-64 border border-slate-200/60 focus-within:border-indigo-400 focus-within:bg-white focus-within:ring-2 focus-within:ring-indigo-100 transition-all group relative">
             <svg class="w-4 h-4 text-slate-400 group-focus-within:text-indigo-600 transition-colors" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" /></svg>
-            <input 
-              v-model="searchQuery" 
-              @focus="searchOpen = true" 
-              @keydown.down.prevent="moveDown" 
-              @keydown.up.prevent="moveUp" 
-              @keydown.enter="selectResult" 
-              @keydown.esc="searchOpen = false" 
-              type="text" 
-              :placeholder="t('common.search')" 
+            <input
+              v-model="searchQuery"
+              @focus="searchOpen = true"
+              @keydown.down.prevent="moveDown"
+              @keydown.up.prevent="moveUp"
+              @keydown.enter="selectResult"
+              @keydown.esc="searchOpen = false"
+              type="text"
+              :placeholder="t('common.search')"
               class="bg-transparent border-none focus:outline-none text-xs w-full pr-2 text-slate-800 placeholder-slate-400"
             />
             <span class="text-[9px] font-black text-slate-400 bg-white border border-slate-200 px-1.5 py-0.5 rounded shadow-2xs mr-1">{{ t('common.search_shortcut') }}</span>
-            
+
             <!-- Quick Search Dropdown -->
             <div v-if="searchOpen" class="absolute top-full right-0 left-0 mt-2 bg-white border border-slate-100 rounded-2xl shadow-xl p-2 z-50 max-h-64 overflow-y-auto">
               <button
@@ -241,7 +241,7 @@
 
           <!-- Help Button -->
           <a
-            href="https://wa.me/201024520482"
+            :href="supportWhatsAppUrl"
             target="_blank"
             data-tour="help"
             class="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-emerald-700 hover:text-emerald-800 bg-emerald-50 hover:bg-emerald-100 rounded-xl border border-emerald-200/60 transition-colors"
@@ -251,8 +251,8 @@
           </a>
 
           <!-- Documentation Link -->
-          <router-link 
-            to="/api-docs" 
+          <router-link
+            to="/api-docs"
             data-tour="api-docs"
             class="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-slate-600 hover:text-slate-900 bg-slate-50 hover:bg-slate-100 rounded-xl border border-slate-200/60 transition-colors"
           >
@@ -261,18 +261,18 @@
           </router-link>
 
           <!-- Action Button -->
-          <router-link 
-            v-if="!outOfCredits" 
-            to="/send-message" 
+          <router-link
+            v-if="!outOfCredits"
+            :to="user?.is_admin ? '/send-message' : '/meta/chats'"
             data-tour="new-message"
             class="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-xl transition-all shadow-xs active:scale-95"
           >
             <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4" /></svg>
             <span class="hidden sm:inline">{{ t('common.new_message') }}</span>
           </router-link>
-          <router-link 
-            v-else 
-            to="/subscription" 
+          <router-link
+            v-else
+            to="/subscription"
             data-tour="new-message"
             class="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-red-600 hover:bg-red-700 text-white text-xs font-bold rounded-xl transition-all shadow-xs active:scale-95"
           >
@@ -283,10 +283,17 @@
       </header>
 
       <!-- Low Credits Warning Banner -->
+      <div v-if="subscriptionLocked && route.path !== '/subscription'" class="bg-amber-50 border-b border-amber-100 px-4 lg:px-8 py-2.5">
+        <div class="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-2">
+          <p class="text-xs font-bold text-amber-800">{{ isRTL ? 'أنت تتصفح الآن بالحساب المجاني. يمكنك فتح الصفحات وربط رقم Meta واحد، لكن تشغيل العمليات يتطلب الاشتراك في إحدى الباقات.' : 'You are browsing on the free account. You can open pages and connect one Meta number, but operations require a paid plan.' }}</p>
+          <router-link to="/subscription" class="text-xs font-black text-amber-800 underline hover:text-amber-900">{{ isRTL ? 'عرض الباقات' : 'View plans' }} ←</router-link>
+        </div>
+      </div>
+
       <div v-if="outOfCredits" class="bg-red-50 border-b border-red-100 px-4 lg:px-8 py-2.5">
         <div class="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-2">
-          <p class="text-xs font-bold text-red-700">{{ t('banners.out_of_credits') }}</p>
-          <router-link to="/subscription" class="text-xs font-black text-red-700 underline hover:text-red-800">{{ t('banners.out_of_credits_link') }} ←</router-link>
+          <p class="text-xs font-bold text-red-700">{{ isRTL ? 'رصيد رسائل Meta الخاص بك نفد. اشحن الرصيد لاستمرار الإرسال.' : 'Your Meta message balance is empty. Recharge it to continue sending.' }}</p>
+          <router-link to="/subscription" class="text-xs font-black text-red-700 underline hover:text-red-800">{{ isRTL ? 'إدارة الاشتراك والرصيد' : 'Manage subscription and balance' }} ←</router-link>
         </div>
       </div>
 
@@ -358,6 +365,7 @@ import OnboardingWelcome from '@/components/OnboardingWelcome.vue';
 import AIFloatingButton from '@/components/AIFloatingButton.vue';
 import VoiceAssistantPanel from '@/components/VoiceAssistantPanel.vue';
 import { useOnboarding } from '@/composables/useOnboarding';
+import { companyWhatsAppUrl } from '@/config/company';
 import logo from '@/assets/logo.png';
 
 export default {
@@ -376,16 +384,21 @@ export default {
     const searchOpen = ref(false);
     const selectedIndex = ref(0);
     const voiceOpen = ref(false);
+    const supportWhatsAppUrl = companyWhatsAppUrl();
 
     const { welcomeVisible, start: startTour, skip: skipTour, load: loadOnboarding } = useOnboarding();
 
+    const hasPlatformAccess = computed(() => user.value?.is_admin === true || subscription.value?.platform_access === true);
+    const telegramEnabled = computed(() => user.value?.is_admin === true || subscription.value?.telegram_enabled === true);
+    const subscriptionLocked = computed(() => subscription.value && !hasPlatformAccess.value);
+
     const outOfCredits = computed(() => {
-      if (!subscription.value) return false;
+      if (!subscription.value || !hasPlatformAccess.value) return false;
       return Number(subscription.value.messages_remaining ?? 0) <= 0 || subscription.value.status !== 'active';
     });
 
     const showVoiceButton = computed(() => {
-      if (!user.value || voiceOpen.value) return false;
+      if (!user.value || voiceOpen.value || !hasPlatformAccess.value) return false;
       return route.meta?.layout === 'dashboard';
     });
 
@@ -480,6 +493,7 @@ export default {
         '/webhooks': t('page_titles.webhooks'),
         '/n8n': t('page_titles.n8n'),
         '/subscription': t('page_titles.subscription'),
+        '/message-calculator': t('page_titles.calculator'),
         '/settings': t('page_titles.settings'),
       };
       if (route.path === '/meta/seller-bot' || route.path.startsWith('/meta/seller-bot/')) {
@@ -488,119 +502,127 @@ export default {
       return titles[route.path] || t('page_titles.default');
     });
 
-    const currentPlanSlug = computed(() => subscription.value?.plan?.slug || user.value?.subscription_plan || '');
+    const currentPlanSlug = computed(() => subscription.value?.plan?.slug || 'free');
 
-    const autoReplyQualifies = computed(() => {
-      const qualifying = ['business', 'business-yearly', 'partners', 'partners-yearly'];
-      return qualifying.includes(currentPlanSlug.value);
-    });
+    const autoReplyQualifies = computed(() => hasPlatformAccess.value);
 
-    const CAMPAIGN_PLAN_SLUGS = ['pro', 'pro-yearly', 'business', 'business-yearly', 'partners', 'partners-yearly'];
-    const BUSINESS_PLAN_SLUGS = ['business', 'business-yearly', 'partners', 'partners-yearly'];
+    const isPro = computed(() => hasPlatformAccess.value);
 
-    const planSlug = computed(() => subscription.value?.plan?.slug || user.value?.subscription_plan || '');
+    const planSupportsCampaigns = computed(() => hasPlatformAccess.value);
 
-    const isPro = computed(() => planSlug.value === 'pro');
+    const planSupportsBusinessFeatures = computed(() => telegramEnabled.value);
 
-    const planSupportsCampaigns = computed(() => CAMPAIGN_PLAN_SLUGS.includes(planSlug.value));
+    const menuSections = computed(() => {
+      const isAdminUser = user.value?.is_admin === true;
+      const sections = [
+        {
+          title: t('nav.main'),
+          tourKey: 'nav-section-main',
+          colorDot: 'bg-indigo-500',
+          items: [
+            { path: '/dashboard', label: t('nav.overview'), iconName: 'chart' },
+            ...(isAdminUser ? [
+              { path: '/messages', label: t('nav.messages'), iconName: 'message' },
+              { path: '/contacts', label: t('nav.contacts'), iconName: 'contacts' },
+            ] : []),
+          ]
+        },
+        {
+          title: t('nav.whatsapp_official'),
+          tourKey: 'nav-section-meta-whatsapp',
+          colorDot: 'bg-emerald-600',
+          badge: 'Official ✓',
+          badgeClass: 'bg-emerald-600 text-white shadow-2xs',
+          footer: t('nav.meta_trust_note'),
+          items: [
+            { path: '/meta/dashboard', label: t('meta.nav.dashboard'), iconName: 'chart' },
+            { path: '/meta/connect', label: t('meta.nav.connect'), iconName: 'whatsapp', badge: 'API Keys' },
+            { path: '/meta/chats', label: t('meta.nav.chats'), iconName: 'chat' },
+            { path: '/meta/messages', label: t('meta.nav.messages'), iconName: 'message' },
+            { path: '/meta/templates', label: t('meta.nav.templates'), iconName: 'docs' },
+            { path: '/meta/campaigns', label: t('meta.nav.campaigns'), iconName: 'campaign' },
+            { path: '/meta/phone-numbers', label: t('meta.nav.numbers'), iconName: 'device' },
+            { path: '/message-calculator', label: t('meta.nav.calculator'), iconName: 'payment' },
+            { path: '/meta/accounts', label: t('meta.nav.accounts'), iconName: 'inbox' },
+            { path: '/meta/partner-onboarding', label: t('meta.nav.partner_onboarding'), iconName: 'key', badge: 'API' },
+          ]
+        },
+        {
+          title: t('nav.seller_bot'),
+          tourKey: 'nav-section-seller-bot',
+          colorDot: 'bg-violet-500',
+          badge: 'AI',
+          badgeClass: 'bg-violet-50 text-violet-700 border border-violet-200/60',
+          items: [
+            { path: '/meta/seller-bot/overview', label: t('meta.nav.seller_bot_overview'), iconName: 'chart' },
+            { path: '/meta/seller-bot/conversations', label: t('meta.nav.seller_bot_conversations'), iconName: 'chat' },
+            { path: '/meta/seller-bot/orders', label: t('meta.nav.seller_bot_orders'), iconName: 'docs' },
+            { path: '/meta/seller-bot/confirmations', label: t('meta.nav.seller_bot_confirmations'), iconName: 'send' },
+            { path: '/meta/seller-bot/products', label: t('meta.nav.seller_bot_products'), iconName: 'inbox' },
+            { path: '/meta/seller-bot/knowledge', label: t('meta.nav.seller_bot_knowledge'), iconName: 'book' },
+            { path: '/meta/seller-bot/coach', label: t('meta.nav.seller_bot_coach'), iconName: 'bot' },
+            { path: '/meta/seller-bot/logs', label: t('meta.nav.seller_bot_logs'), iconName: 'logs' },
+          ]
+        },
+      ];
 
-    const planSupportsBusinessFeatures = computed(() => BUSINESS_PLAN_SLUGS.includes(planSlug.value));
-
-    const menuSections = computed(() => [
-      {
-        title: t('nav.main'),
-        tourKey: 'nav-section-main',
-        colorDot: 'bg-indigo-500',
-        items: [
-          { path: '/dashboard', label: t('nav.overview'), iconName: 'chart' },
-          { path: '/messages', label: t('nav.messages'), iconName: 'message' },
-          { path: '/contacts', label: t('nav.contacts'), iconName: 'contacts' },
-        ]
-      },
-      {
-        title: t('nav.whatsapp_official'),
-        tourKey: 'nav-section-meta-whatsapp',
-        colorDot: 'bg-emerald-600',
-        badge: 'Official ✓',
-        badgeClass: 'bg-emerald-600 text-white shadow-2xs',
-        footer: t('nav.meta_trust_note'),
-        items: [
-          { path: '/meta/dashboard', label: t('meta.nav.dashboard'), iconName: 'chart' },
-          { path: '/meta/connect', label: t('meta.nav.connect'), iconName: 'whatsapp', badge: 'API Keys' },
-          { path: '/meta/chats', label: t('meta.nav.chats'), iconName: 'chat' },
-          { path: '/meta/messages', label: t('meta.nav.messages'), iconName: 'message' },
-          { path: '/meta/templates', label: t('meta.nav.templates'), iconName: 'docs' },
-          { path: '/meta/campaigns', label: t('meta.nav.campaigns'), iconName: 'campaign' },
-          { path: '/meta/phone-numbers', label: t('meta.nav.numbers'), iconName: 'device' },
-          { path: '/meta/accounts', label: t('meta.nav.accounts'), iconName: 'inbox' },
-          { path: '/meta/partner-onboarding', label: t('meta.nav.partner_onboarding'), iconName: 'key', badge: 'Partners' },
-        ]
-      },
-      {
-        title: t('nav.seller_bot'),
-        tourKey: 'nav-section-seller-bot',
-        colorDot: 'bg-violet-500',
-        badge: 'AI',
-        badgeClass: 'bg-violet-50 text-violet-700 border border-violet-200/60',
-        items: [
-          { path: '/meta/seller-bot/overview', label: t('meta.nav.seller_bot_overview'), iconName: 'chart' },
-          { path: '/meta/seller-bot/conversations', label: t('meta.nav.seller_bot_conversations'), iconName: 'chat' },
-          { path: '/meta/seller-bot/orders', label: t('meta.nav.seller_bot_orders'), iconName: 'docs' },
-          { path: '/meta/seller-bot/confirmations', label: t('meta.nav.seller_bot_confirmations'), iconName: 'send' },
-          { path: '/meta/seller-bot/products', label: t('meta.nav.seller_bot_products'), iconName: 'inbox' },
-          { path: '/meta/seller-bot/knowledge', label: t('meta.nav.seller_bot_knowledge'), iconName: 'book' },
-          { path: '/meta/seller-bot/coach', label: t('meta.nav.seller_bot_coach'), iconName: 'bot' },
-          { path: '/meta/seller-bot/logs', label: t('meta.nav.seller_bot_logs'), iconName: 'logs' },
-        ]
-      },
-      {
-        title: t('nav.whatsapp_web'),
-        tourKey: 'nav-section-whatsapp',
-        colorDot: 'bg-emerald-500',
-        badge: 'Web',
-        badgeClass: 'bg-gray-100 text-gray-500 border border-gray-200/60',
-        items: [
-          { path: '/devices', label: t('nav.devices'), iconName: 'whatsapp' },
-          { path: '/send-message', label: t('nav.send_message'), iconName: 'send' },
-          { path: '/auto-reply', label: t('nav.auto_reply'), iconName: 'bot', badge: autoReplyQualifies.value ? undefined : t('auto_reply_page.locked_badge') },
-        ]
-      },
-      {
-        title: t('nav.developers'),
-        tourKey: 'nav-section-developers',
-        colorDot: 'bg-amber-500',
-        badge: 'API & Integration',
-        badgeClass: 'bg-amber-50 text-amber-700 border border-amber-200/60',
-        items: [
-          { path: '/api-keys', label: t('nav.api_keys'), iconName: 'key' },
-          { path: '/webhooks', label: t('nav.webhooks'), iconName: 'webhook' },
-          { path: '/n8n', label: t('nav.n8n'), iconName: 'n8n', pro: true },
-          { path: '/api-docs', label: t('common.api_guide'), iconName: 'docs' },
-        ]
-      },
-      {
-        title: t('nav.telegram'),
-        tourKey: 'nav-section-telegram',
-        colorDot: 'bg-sky-500',
-        badge: 'Telegram',
-        badgeClass: 'bg-sky-50 text-sky-700 border border-sky-200/60',
-        items: [
-          { path: '/telegram/devices', label: t('nav.devices'), iconName: 'telegram' },
-          { path: '/telegram/send-message', label: t('nav.send_message'), iconName: 'send' },
-          { path: '/telegram/auto-reply', label: t('nav.auto_reply'), iconName: 'bot' },
-          { path: '/telegram/campaigns', label: t('nav.campaigns'), iconName: 'campaign' },
-        ].map(item => ({ ...item, disabled: !planSupportsBusinessFeatures.value, businessOnly: !planSupportsBusinessFeatures.value, badge: planSupportsBusinessFeatures.value ? undefined : 'Business' }))
-      },
-      {
-        title: t('nav.account'),
-        tourKey: 'nav-section-account',
-        colorDot: 'bg-slate-400',
-        items: [
-          { path: '/subscription', label: t('nav.subscription'), iconName: 'subscription' },
-          { path: '/settings', label: t('nav.settings'), iconName: 'settings' },
-        ]
+      if (isAdminUser) {
+        sections.push({
+          title: t('nav.whatsapp_web'),
+          tourKey: 'nav-section-whatsapp',
+          colorDot: 'bg-emerald-500',
+          badge: 'Admin',
+          badgeClass: 'bg-amber-50 text-amber-700 border border-amber-200/60',
+          items: [
+            { path: '/devices', label: t('nav.devices'), iconName: 'whatsapp' },
+            { path: '/send-message', label: t('nav.send_message'), iconName: 'send' },
+            { path: '/auto-reply', label: t('nav.auto_reply'), iconName: 'bot', badge: autoReplyQualifies.value ? undefined : t('auto_reply_page.locked_badge') },
+          ]
+        });
       }
-    ]);
+
+      sections.push(
+        {
+          title: t('nav.developers'),
+          tourKey: 'nav-section-developers',
+          colorDot: 'bg-amber-500',
+          badge: 'API & Integration',
+          badgeClass: 'bg-amber-50 text-amber-700 border border-amber-200/60',
+          items: [
+            { path: '/api-keys', label: t('nav.api_keys'), iconName: 'key' },
+            ...(isAdminUser ? [
+              { path: '/webhooks', label: t('nav.webhooks'), iconName: 'webhook' },
+              { path: '/n8n', label: t('nav.n8n'), iconName: 'n8n', pro: true },
+            ] : []),
+            { path: '/api-docs', label: t('common.api_guide'), iconName: 'docs' },
+          ]
+        },
+        {
+          title: t('nav.telegram'),
+          tourKey: 'nav-section-telegram',
+          colorDot: 'bg-sky-500',
+          badge: 'Telegram',
+          badgeClass: 'bg-sky-50 text-sky-700 border border-sky-200/60',
+          items: [
+            { path: '/telegram/devices', label: t('nav.devices'), iconName: 'telegram' },
+            { path: '/telegram/send-message', label: t('nav.send_message'), iconName: 'send' },
+            { path: '/telegram/auto-reply', label: t('nav.auto_reply'), iconName: 'bot' },
+            { path: '/telegram/campaigns', label: t('nav.campaigns'), iconName: 'campaign' },
+          ].map(item => ({ ...item, businessOnly: !planSupportsBusinessFeatures.value, badge: planSupportsBusinessFeatures.value ? undefined : 'Business' }))
+        },
+        {
+          title: t('nav.account'),
+          tourKey: 'nav-section-account',
+          colorDot: 'bg-slate-400',
+          items: [
+            { path: '/subscription', label: t('nav.subscription'), iconName: 'subscription' },
+            { path: '/settings', label: t('nav.settings'), iconName: 'settings' },
+          ]
+        }
+      );
+
+      return sections;
+    });
 
     const isActive = (path) => {
       if (path === '/dashboard') return route.path === '/dashboard';
@@ -621,7 +643,7 @@ export default {
         return;
       }
       if (item.pro) {
-        const allowed = isPro.value;
+        const allowed = isPro.value || user.value?.is_admin === true;
         if (!allowed) {
           showProModal.value = true;
           return;
@@ -631,26 +653,42 @@ export default {
       mobileOpen.value = false;
     };
 
-    const searchPages = [
-      { path: '/dashboard', label: t('search_pages.overview') },
-      { path: '/messages', label: t('search_pages.messages') },
-      { path: '/contacts', label: t('search_pages.contacts') },
-      { path: '/devices', label: t('search_pages.devices') },
-      { path: '/send-message', label: t('search_pages.send_message') },
-      { path: '/auto-reply', label: t('search_pages.auto_reply') },
-      { path: '/messenger', label: t('search_pages.messenger_dashboard') },
-      { path: '/messenger/inbox', label: t('search_pages.messenger_inbox') },
-      { path: '/messenger/contacts', label: t('search_pages.messenger_contacts') },
-      { path: '/messenger/campaigns', label: t('search_pages.messenger_campaigns') },
-      { path: '/messenger/ads', label: 'إعلانات الماسنجر' },
-      { path: '/messenger/auto-reply', label: t('search_pages.messenger_auto_reply') },
-      { path: '/api-keys', label: t('search_pages.api_keys') },
-      { path: '/api-docs', label: t('search_pages.api_docs') },
-      { path: '/webhooks', label: t('search_pages.webhooks') },
-      { path: '/n8n', label: t('search_pages.n8n') },
-      { path: '/subscription', label: t('search_pages.subscription') },
-      { path: '/settings', label: t('search_pages.settings') },
-    ];
+    const searchPages = computed(() => {
+      const pages = [
+        { path: '/dashboard', label: t('search_pages.overview') },
+        { path: '/meta/dashboard', label: t('meta.nav.dashboard') },
+        { path: '/meta/connect', label: t('meta.nav.connect') },
+        { path: '/meta/chats', label: t('meta.nav.chats') },
+        { path: '/meta/campaigns', label: t('meta.nav.campaigns') },
+        { path: '/meta/templates', label: t('meta.nav.templates') },
+        { path: '/meta/phone-numbers', label: t('meta.nav.numbers') },
+        { path: '/messenger', label: t('search_pages.messenger_dashboard') },
+        { path: '/messenger/inbox', label: t('search_pages.messenger_inbox') },
+        { path: '/messenger/contacts', label: t('search_pages.messenger_contacts') },
+        { path: '/messenger/campaigns', label: t('search_pages.messenger_campaigns') },
+        { path: '/messenger/ads', label: 'إعلانات الماسنجر' },
+        { path: '/messenger/auto-reply', label: t('search_pages.messenger_auto_reply') },
+        { path: '/api-keys', label: t('search_pages.api_keys') },
+        { path: '/api-docs', label: t('search_pages.api_docs') },
+        { path: '/subscription', label: t('search_pages.subscription') },
+        { path: '/message-calculator', label: t('search_pages.calculator') },
+        { path: '/settings', label: t('search_pages.settings') },
+      ];
+
+      if (user.value?.is_admin) {
+        pages.push(
+          { path: '/messages', label: t('search_pages.messages') },
+          { path: '/contacts', label: t('search_pages.contacts') },
+          { path: '/devices', label: t('search_pages.devices') },
+          { path: '/send-message', label: t('search_pages.send_message') },
+          { path: '/auto-reply', label: t('search_pages.auto_reply') },
+          { path: '/webhooks', label: t('search_pages.webhooks') },
+          { path: '/n8n', label: t('search_pages.n8n') },
+        );
+      }
+
+      return pages;
+    });
 
     const adminSearchPages = computed(() => user.value?.is_admin ? [
       { path: '/admin', label: t('search_pages.admin_dashboard') },
@@ -665,7 +703,7 @@ export default {
       { path: '/admin/settings', label: t('search_pages.system_settings') },
     ] : []);
 
-    const allSearchPages = computed(() => [...searchPages, ...adminSearchPages.value]);
+    const allSearchPages = computed(() => [...searchPages.value, ...adminSearchPages.value]);
 
     const filteredPages = computed(() => {
       const q = searchQuery.value.trim();
@@ -704,6 +742,9 @@ export default {
       menuSections,
       isActive,
       isPro,
+      hasPlatformAccess,
+      telegramEnabled,
+      subscriptionLocked,
       planSupportsCampaigns,
       showProModal,
       handleNav,
@@ -711,6 +752,7 @@ export default {
       searchOpen,
       selectedIndex,
       voiceOpen,
+      supportWhatsAppUrl,
       showVoiceButton,
       filteredPages,
       moveDown,
@@ -722,6 +764,7 @@ export default {
       locale,
       setLocale,
       isRTL,
+      route,
       welcomeVisible,
       startTour,
       skipTour,

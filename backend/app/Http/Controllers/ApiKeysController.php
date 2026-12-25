@@ -6,6 +6,7 @@ use App\Models\ApiKey;
 use App\Models\ApiLog;
 use App\Models\WhatsAppSession;
 use App\Services\AuditLogger;
+use App\Services\SubscriptionService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Validator;
@@ -43,6 +44,61 @@ class ApiKeysController extends Controller
             'success' => true,
             'data' => $apiKeys,
         ]);
+    }
+
+    private function rejectsLegacyWhatsAppKeyOptions(Request $request): bool
+    {
+        if (Auth::user()?->is_admin) {
+            return false;
+        }
+
+        if ($request->filled('whatsapp_session_id') || $request->boolean('allow_remote_pairing')) {
+            return true;
+        }
+
+        $permissions = $request->input('permissions');
+        if (!is_array($permissions)) {
+            return false;
+        }
+
+        return count(array_intersect($permissions, [
+            'send_messages',
+            'read_message_status',
+            'read_sessions',
+            'read_balance',
+            'use_webhooks',
+        ])) > 0;
+    }
+
+    private function legacyWhatsAppKeyOptionsResponse()
+    {
+        return response()->json([
+            'success' => false,
+            'message' => 'Legacy WhatsApp key bindings and scopes are restricted to platform administrators.',
+        ], 403);
+    }
+
+    private function rejectsDisallowedMetaPhoneBinding(Request $request): bool
+    {
+        if (!$request->filled('meta_phone_number_id')) {
+            return false;
+        }
+
+        $user = Auth::user();
+        if (!$user) {
+            return true;
+        }
+
+        return !app(SubscriptionService::class)->isMetaPhoneNumberAllowed($user, (int) $request->input('meta_phone_number_id'));
+    }
+
+    private function disallowedMetaPhoneBindingResponse()
+    {
+        return response()->json([
+            'success' => false,
+            'message' => 'This Meta number exceeds the limit of your current plan. Please upgrade your subscription.',
+            'upgrade_url' => '/subscription',
+        ], 403);
     }
 
     /**
@@ -89,15 +145,19 @@ class ApiKeysController extends Controller
             ], 422);
         }
 
-        if ($request->boolean('allow_remote_pairing')) {
-            $planSlug = Auth::user()->activeSubscription?->plan?->slug ?? '';
-            $hasPartnersPlan = str_contains($planSlug, 'partners');
-            if (!$hasPartnersPlan) {
-                return response()->json([
-                    'success' => false,
-                    'message' => 'يتطلب اتصال API خطة Partners.',
-                ], 403);
-            }
+        if ($this->rejectsLegacyWhatsAppKeyOptions($request)) {
+            return $this->legacyWhatsAppKeyOptionsResponse();
+        }
+
+        if ($this->rejectsDisallowedMetaPhoneBinding($request)) {
+            return $this->disallowedMetaPhoneBindingResponse();
+        }
+
+        if ($request->boolean('allow_remote_pairing') && !Auth::user()?->is_admin) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Legacy WhatsApp API pairing is restricted to platform administrators.',
+            ], 403);
         }
 
         $key = ApiKey::generateKey();
@@ -237,15 +297,19 @@ class ApiKeysController extends Controller
             ], 422);
         }
 
-        if ($request->has('allow_remote_pairing') && $request->boolean('allow_remote_pairing')) {
-            $planSlug = Auth::user()->activeSubscription?->plan?->slug ?? '';
-            $hasPartnersPlan = str_contains($planSlug, 'partners');
-            if (!$hasPartnersPlan) {
-                return response()->json([
-                    'success' => false,
-                    'message' => 'يتطلب اتصال API خطة Partners.',
-                ], 403);
-            }
+        if ($this->rejectsLegacyWhatsAppKeyOptions($request)) {
+            return $this->legacyWhatsAppKeyOptionsResponse();
+        }
+
+        if ($this->rejectsDisallowedMetaPhoneBinding($request)) {
+            return $this->disallowedMetaPhoneBindingResponse();
+        }
+
+        if ($request->has('allow_remote_pairing') && $request->boolean('allow_remote_pairing') && !Auth::user()?->is_admin) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Legacy WhatsApp API pairing is restricted to platform administrators.',
+            ], 403);
         }
 
         $apiKey = ApiKey::where('id', $id)
@@ -437,10 +501,18 @@ class ApiKeysController extends Controller
      */
     public function scopes()
     {
+        $scopes = ApiKey::SCOPE_CATALOG;
+
+        if (!Auth::user()?->is_admin) {
+            foreach (['send_messages', 'read_message_status', 'read_sessions', 'read_balance', 'use_webhooks'] as $legacyScope) {
+                unset($scopes[$legacyScope]);
+            }
+        }
+
         return response()->json([
             'success' => true,
             'data' => [
-                'scopes' => ApiKey::SCOPE_CATALOG,
+                'scopes' => $scopes,
                 'webhook_events' => ApiKey::WEBHOOK_EVENTS,
             ],
         ]);

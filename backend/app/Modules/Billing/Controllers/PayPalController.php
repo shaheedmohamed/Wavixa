@@ -67,7 +67,8 @@ class PayPalController extends Controller
                         'name' => $plan->name,
                         'price' => $plan->price,
                         'currency' => $plan->currency,
-                        'messages_limit' => $plan->messages_limit,
+                        'meta_numbers_limit' => $plan->meta_numbers_limit,
+                        'telegram_enabled' => (bool) $plan->telegram_enabled,
                     ],
                 ],
             ]);
@@ -87,7 +88,7 @@ class PayPalController extends Controller
     }
 
     /**
-     * Capture an approved PayPal order and add message credits.
+     * Capture an approved PayPal order and activate the platform subscription.
      */
     public function captureOrder(Request $request)
     {
@@ -277,12 +278,12 @@ class PayPalController extends Controller
 
             return response()->json([
                 'success' => true,
-                'message' => 'Payment successful. ' . number_format($plan->messages_limit) . ' message credits added.',
+                'message' => 'Payment successful. Your subscription is now active.',
                 'data' => [
                     'subscription_id' => $subscription->id,
                     'plan' => $subscription->plan->name,
-                    'messages_limit' => $subscription->messages_limit,
-                    'messages_remaining' => $subscription->messages_remaining,
+                    'meta_numbers_limit' => $subscription->meta_numbers_limit,
+                    'telegram_enabled' => (bool) $subscription->telegram_enabled,
                     'order_id' => $capture['order_id'],
                     'capture_id' => $capture['capture_id'],
                 ],

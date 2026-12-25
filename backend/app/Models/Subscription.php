@@ -17,6 +17,8 @@ class Subscription extends Model
         'status',
         'messages_limit',
         'sessions_limit',
+        'meta_numbers_limit',
+        'telegram_enabled',
         'messages_used',
         'messages_remaining',
         'starts_at',
@@ -34,6 +36,7 @@ class Subscription extends Model
         'renews_at' => 'datetime',
         'cancelled_at' => 'datetime',
         'metadata' => 'array',
+        'telegram_enabled' => 'boolean',
     ];
 
     public const STATUS_ACTIVE = 'active';

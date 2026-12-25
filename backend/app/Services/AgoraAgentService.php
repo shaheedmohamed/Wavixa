@@ -129,7 +129,7 @@ class AgoraAgentService
                         'url' => 'wss://api.deepgram.com/v1/listen',
                         'model' => 'nova-3',
                         'language' => 'ar-EG',
-                        'keyterm' => 'Wavixa,WhatsApp,API,QR Code,Webhook,Starter,Pro,Business,OTP,Auto Reply,Campaigns,Devices,Voice AI',
+                        'keyterm' => 'Wavixa,WhatsApp,Meta API,Meta Basic,Meta Growth,Meta Business,OTP,Auto Reply,Campaigns,Voice AI',
                     ],
                 ],
                 'llm' => [

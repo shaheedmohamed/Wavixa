@@ -193,15 +193,14 @@ Route::middleware(['api', HandleCors::class])->group(function () {
     });
 
     // Protected Voice AI routes
-    Route::middleware(['auth:sanctum', 'throttle:api'])->prefix('voice')->group(function () {
+    Route::middleware(['auth:sanctum', 'platform-access', 'throttle:api'])->prefix('voice')->group(function () {
         Route::post('/sessions', [VoiceAssistantController::class, 'start']);
         Route::post('/sessions/{sessionId}/transcript', [VoiceAssistantController::class, 'transcript']);
         Route::post('/sessions/{sessionId}/end', [VoiceAssistantController::class, 'end']);
         Route::get('/sessions/{sessionId}/history', [VoiceAssistantController::class, 'history']);
     });
 
-    // Protected WhatsApp routes
-    Route::middleware(['auth:sanctum', 'throttle:api'])->prefix('whatsapp')->group(function () {
+    Route::middleware(['auth:sanctum', 'admin-access', 'throttle:api'])->prefix('whatsapp')->group(function () {
         Route::get('/status', [WhatsAppController::class, 'getStatus']);
         Route::post('/connect', [WhatsAppController::class, 'connect']);
         Route::post('/disconnect', [WhatsAppController::class, 'disconnect']);
@@ -275,13 +274,12 @@ Route::middleware(['api', HandleCors::class])->group(function () {
     });
 
     // Protected Telegram routes
-    Route::middleware(['auth:sanctum', 'throttle:api'])->prefix('telegram')->group(function () {
+    Route::middleware(['auth:sanctum', 'telegram-access', 'throttle:api'])->prefix('telegram')->group(function () {
         Route::get('/sessions', [TelegramController::class, 'getSessions']);
         Route::get('/status', [TelegramController::class, 'getStatus']);
-        Route::post('/connect', [TelegramController::class, 'connectBot']);
-        Route::post('/disconnect/{id}', [TelegramController::class, 'disconnectBot']);
-        Route::post('/sync/{id}', [TelegramController::class, 'syncWebhook']);
-        Route::delete('/sessions/{id}', [TelegramController::class, 'deleteBot']);
+        Route::post('/connect', [TelegramController::class, 'connect']);
+        Route::post('/disconnect/{id?}', [TelegramController::class, 'disconnect']);
+        Route::delete('/sessions/{id?}', [TelegramController::class, 'deleteSession']);
         Route::post('/send-message', [TelegramController::class, 'sendMessage']);
         Route::post('/upload-media', [TelegramController::class, 'uploadMedia']);
         Route::get('/messages', [TelegramController::class, 'getMessages']);
@@ -312,7 +310,7 @@ Route::middleware(['api', HandleCors::class])->group(function () {
     });
 
     // Protected Messenger routes
-    Route::middleware(['auth:sanctum', 'throttle:api'])->prefix('messenger')->group(function () {
+    Route::middleware(['auth:sanctum', 'platform-access', 'throttle:api'])->prefix('messenger')->group(function () {
         Route::get('/config', [MessengerController::class, 'config']);
         Route::get('/auth', [MessengerController::class, 'oauthAuth']);
         Route::get('/status', [MessengerController::class, 'status']);
@@ -358,8 +356,7 @@ Route::middleware(['api', HandleCors::class])->group(function () {
         });
     });
 
-    // Protected Messages routes
-    Route::middleware([AuthOrApiKey::class, 'throttle:api-key'])->group(function () {
+    Route::middleware([AuthOrApiKey::class, 'admin-access', 'throttle:api-key'])->group(function () {
         Route::get('/messages', [MessageController::class, 'index']);
         Route::get('/messages/filters', [MessageController::class, 'filters']);
         Route::get('/messages/{id}', [MessageController::class, 'show']);
@@ -367,16 +364,14 @@ Route::middleware(['api', HandleCors::class])->group(function () {
         Route::get('/messages/export/csv', [MessageController::class, 'export']);
     });
 
-    // Protected Contacts routes
-    Route::middleware(['auth:sanctum', 'throttle:api'])->prefix('contacts')->group(function () {
+    Route::middleware(['auth:sanctum', 'admin-access', 'throttle:api'])->prefix('contacts')->group(function () {
         Route::get('/', [ContactController::class, 'index']);
         Route::post('/', [ContactController::class, 'store']);
         Route::post('/import', [ContactController::class, 'import']);
         Route::delete('/{id}', [ContactController::class, 'destroy']);
     });
 
-    // Protected Webhooks routes
-    Route::middleware([AuthOrApiKey::class, 'throttle:api-key'])->group(function () {
+    Route::middleware([AuthOrApiKey::class, 'admin-access', 'throttle:api-key'])->group(function () {
         Route::get('/webhooks', [WebhookController::class, 'index']);
         Route::post('/webhooks', [WebhookController::class, 'store']);
         Route::get('/webhooks/events', [WebhookController::class, 'events']);
@@ -388,7 +383,7 @@ Route::middleware(['api', HandleCors::class])->group(function () {
     });
 
     // Protected API Keys routes
-    Route::middleware(['auth:sanctum', 'throttle:api'])->prefix('api-keys')->group(function () {
+    Route::middleware(['auth:sanctum', 'platform-access', 'throttle:api'])->prefix('api-keys')->group(function () {
         Route::get('/scopes', [ApiKeysController::class, 'scopes']);
         Route::get('/', [ApiKeysController::class, 'index']);
         Route::post('/', [ApiKeysController::class, 'store']);
@@ -402,8 +397,7 @@ Route::middleware(['api', HandleCors::class])->group(function () {
         Route::post('/{id}/test-webhook', [ApiKeysController::class, 'testWebhook']);
     });
 
-    // Protected n8n integration routes
-    Route::middleware(['auth:sanctum', 'throttle:api'])->prefix('n8n')->group(function () {
+    Route::middleware(['auth:sanctum', 'admin-access', 'throttle:api'])->prefix('n8n')->group(function () {
         Route::get('/', [N8nController::class, 'index']);
         Route::post('/', [N8nController::class, 'store']);
         Route::get('/status', [N8nController::class, 'status']);

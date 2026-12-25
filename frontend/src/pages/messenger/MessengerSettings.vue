@@ -3,6 +3,8 @@
     <div class="space-y-6 animate-in fade-in duration-500 max-w-4xl mx-auto">
       <h2 class="text-2xl font-bold text-gray-900 tracking-tight">{{ t('messenger_page.settings') }}</h2>
 
+      <SubscriptionLockCard v-if="accessLoaded && !hasPlatformAccess" />
+
       <div v-if="loading" class="py-12 text-center text-gray-400 text-sm font-medium">{{ t('common.loading') }}</div>
       <div v-else-if="!page" class="p-6 bg-amber-50 border border-amber-100 rounded-2xl text-amber-800 text-xs font-bold">
         لا توجد صفحة متصلة. <router-link to="/messenger/connect" class="underline">ربط صفحة</router-link>
@@ -28,7 +30,7 @@
         </div>
 
         <div class="pt-4 border-t border-gray-100 flex gap-3">
-          <button @click="disconnect" :disabled="disconnecting" class="px-6 py-3 bg-red-50 text-red-600 text-xs font-black rounded-2xl border border-red-100 hover:bg-red-100 transition-all">
+          <button @click="disconnect" :disabled="!hasPlatformAccess || disconnecting" class="px-6 py-3 bg-red-50 text-red-600 text-xs font-black rounded-2xl border border-red-100 hover:bg-red-100 transition-all">
             {{ disconnecting ? '...' : 'فصل الصفحة' }}
           </button>
         </div>
@@ -41,18 +43,21 @@
 import { ref, onMounted } from 'vue';
 import { useRouter } from 'vue-router';
 import DashboardLayout from '@/layouts/DashboardLayout.vue';
+import SubscriptionLockCard from '@/components/SubscriptionLockCard.vue';
+import { usePlatformAccess } from '@/composables/usePlatformAccess';
 import api from '@/services/api';
 import { t } from '@/i18n';
 
 export default {
   name: 'MessengerSettings',
-  components: { DashboardLayout },
+  components: { DashboardLayout, SubscriptionLockCard },
   setup() {
     const router = useRouter();
     const page = ref(null);
     const stats = ref({});
     const loading = ref(true);
     const disconnecting = ref(false);
+    const { hasPlatformAccess, loaded: accessLoaded, loadPlatformAccess } = usePlatformAccess();
 
     const load = async () => {
       try {
@@ -72,6 +77,7 @@ export default {
     };
 
     const disconnect = async () => {
+      if (!hasPlatformAccess.value) return;
       try {
         disconnecting.value = true;
         await api.post(`/messenger/disconnect/${page.value.id}`);
@@ -83,9 +89,9 @@ export default {
       }
     };
 
-    onMounted(load);
+    onMounted(() => { loadPlatformAccess(); load(); });
 
-    return { page, stats, loading, disconnecting, disconnect, t };
+    return { page, stats, loading, disconnecting, hasPlatformAccess, accessLoaded, disconnect, t };
   },
 };
 </script>

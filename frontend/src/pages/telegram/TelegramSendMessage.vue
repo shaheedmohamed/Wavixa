@@ -17,7 +17,9 @@
         <div class="lg:col-span-2 space-y-6">
           <div class="bg-white rounded-3xl border border-gray-100 shadow-sm overflow-hidden p-6 sm:p-8">
             <form @submit.prevent="sendMessage" class="space-y-6">
-              
+
+              <SubscriptionLockCard v-if="accessLoaded && !telegramEnabled" requires-business />
+
               <!-- Out of credits warning -->
               <div v-if="outOfCredits" class="bg-red-50 border border-red-100 rounded-2xl p-5 flex items-start gap-4">
                 <div class="w-10 h-10 bg-white text-red-600 rounded-xl flex items-center justify-center shadow-xs flex-shrink-0">
@@ -71,7 +73,7 @@
                     placeholder="مثال: +201012345678 أو @username"
                     class="w-full bg-gray-50 border border-gray-200 rounded-2xl py-3.5 pr-12 pl-4 text-xs font-mono font-bold text-gray-900 focus:bg-white focus:border-[#229ED9] outline-none transition-all"
                     dir="ltr"
-                    :disabled="telegramStatus !== 'connected' || isSending || outOfCredits"
+                    :disabled="!telegramEnabled || telegramStatus !== 'connected' || isSending || outOfCredits"
                     required
                   />
                 </div>
@@ -172,7 +174,7 @@
               <!-- Submit Button -->
               <button
                 type="submit"
-                :disabled="isSending || outOfCredits || telegramStatus !== 'connected' || !form.to"
+                :disabled="!telegramEnabled || isSending || outOfCredits || telegramStatus !== 'connected' || !form.to"
                 class="w-full bg-[#229ED9] hover:bg-[#1c8ec4] disabled:opacity-50 disabled:cursor-not-allowed text-white px-8 py-4 rounded-2xl font-black text-base transition-all shadow-lg shadow-sky-100 active:scale-95 flex items-center justify-center gap-3"
               >
                 <svg v-if="isSending" class="w-5 h-5 animate-spin" fill="none" viewBox="0 0 24 24">
@@ -228,11 +230,14 @@
 import { ref, onMounted } from 'vue';
 import DashboardLayout from '@/layouts/DashboardLayout.vue';
 import api from '@/services/api';
+import SubscriptionLockCard from '@/components/SubscriptionLockCard.vue';
+import { usePlatformAccess } from '@/composables/usePlatformAccess';
 
 export default {
   name: 'TelegramSendMessage',
-  components: { DashboardLayout },
+  components: { DashboardLayout, SubscriptionLockCard },
   setup() {
+    const { telegramEnabled, loaded: accessLoaded, loadPlatformAccess, messageBalance, hasPlatformAccess } = usePlatformAccess();
     const telegramStatus = ref('disconnected');
     const phoneNumber = ref('');
     const accountName = ref('');
@@ -264,7 +269,7 @@ export default {
 
         if (subRes.success) {
           const rem = subRes.data?.messages_remaining ?? 0;
-          outOfCredits.value = rem <= 0 && subRes.data?.status !== 'active';
+          outOfCredits.value = hasPlatformAccess.value && rem <= 0;
         }
       } catch (err) {
         console.error('Failed to load initial data:', err);
@@ -272,6 +277,8 @@ export default {
     };
 
     const handleFileUpload = async (event) => {
+      if (!telegramEnabled.value) return;
+
       const file = event.target.files[0];
       if (!file) return;
 
@@ -292,6 +299,8 @@ export default {
     };
 
     const sendMessage = async () => {
+      if (!telegramEnabled.value) return;
+
       try {
         isSending.value = true;
         error.value = '';
@@ -312,10 +321,12 @@ export default {
     };
 
     onMounted(() => {
-      loadStatusAndCredits();
+      loadPlatformAccess().then(() => loadStatusAndCredits());
     });
 
     return {
+      telegramEnabled,
+      accessLoaded,
       telegramStatus,
       phoneNumber,
       accountName,

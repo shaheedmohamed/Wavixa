@@ -8,6 +8,8 @@
         </div>
       </div>
 
+      <SubscriptionLockCard v-if="accessLoaded && !hasPlatformAccess" />
+
       <div v-if="!pageId" class="p-6 bg-amber-50 border border-amber-100 rounded-2xl text-amber-800 text-xs font-bold">
         لا توجد صفحة متصلة. <router-link to="/messenger/connect" class="underline">ربط صفحة</router-link>
       </div>
@@ -21,6 +23,7 @@
           <button
             type="button"
             @click="form.is_enabled = !form.is_enabled"
+            :disabled="!hasPlatformAccess"
             class="relative inline-flex h-7 w-14 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200"
             :class="form.is_enabled ? 'bg-emerald-500' : 'bg-gray-300'"
           >
@@ -29,11 +32,11 @@
         </div>
 
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <button type="button" @click="form.mode = 'ai'" class="p-6 rounded-2xl border text-right transition-all" :class="form.mode === 'ai' ? 'bg-indigo-900 text-white border-indigo-700' : 'bg-white border-gray-100 text-gray-800 hover:border-gray-200'">
+          <button type="button" @click="form.mode = 'ai'" :disabled="!hasPlatformAccess" class="p-6 rounded-2xl border text-right transition-all" :class="form.mode === 'ai' ? 'bg-indigo-900 text-white border-indigo-700' : 'bg-white border-gray-100 text-gray-800 hover:border-gray-200'">
             <h3 class="text-base font-black">الذكاء الاصطناعي</h3>
             <p class="text-xs opacity-80 mt-1">يرد AI حسب سياق المحادثة وتعليماتك.</p>
           </button>
-          <button type="button" @click="form.mode = 'rules'" class="p-6 rounded-2xl border text-right transition-all" :class="form.mode === 'rules' ? 'bg-indigo-900 text-white border-indigo-700' : 'bg-white border-gray-100 text-gray-800 hover:border-gray-200'">
+          <button type="button" @click="form.mode = 'rules'" :disabled="!hasPlatformAccess" class="p-6 rounded-2xl border text-right transition-all" :class="form.mode === 'rules' ? 'bg-indigo-900 text-white border-indigo-700' : 'bg-white border-gray-100 text-gray-800 hover:border-gray-200'">
             <h3 class="text-base font-black">كلمات مفتاحية</h3>
             <p class="text-xs opacity-80 mt-1">ردود ثابتة عند تطابق كلمات معينة.</p>
           </button>
@@ -77,7 +80,7 @@
           <div class="p-4 bg-gray-50 rounded-2xl border border-gray-100 space-y-3">
             <label class="block text-xs font-black text-gray-700 uppercase">اختبار AI</label>
             <input v-model="testMessage" @keydown.enter="runTest" type="text" class="w-full bg-white border border-gray-200 rounded-xl px-3 py-2 text-xs font-bold outline-none focus:border-[#0084FF]" placeholder="اكتب رسالة تجريبية..." />
-            <button type="button" @click="runTest" :disabled="isTesting || !testMessage" class="px-4 py-2 bg-indigo-600 text-white text-xs font-black rounded-xl">{{ isTesting ? 'جاري التوليد...' : 'اختبار' }}</button>
+            <button type="button" @click="runTest" :disabled="!hasPlatformAccess || isTesting || !testMessage" class="px-4 py-2 bg-indigo-600 text-white text-xs font-black rounded-xl">{{ isTesting ? 'جاري التوليد...' : 'اختبار' }}</button>
             <div v-if="testResult" class="p-3 bg-indigo-50 rounded-xl text-xs text-indigo-900 whitespace-pre-wrap">{{ testResult.reply }}</div>
           </div>
         </div>
@@ -85,7 +88,7 @@
         <div v-else class="space-y-4">
           <div class="flex items-center justify-between">
             <h4 class="text-xs font-black text-gray-700 uppercase">قواعد الكلمات المفتاحية</h4>
-            <button type="button" @click="addRule" class="px-3 py-1.5 bg-[#0084FF] text-white text-xs font-bold rounded-xl">+ إضافة قاعدة</button>
+            <button type="button" @click="addRule" :disabled="!hasPlatformAccess" class="px-3 py-1.5 bg-[#0084FF] text-white text-xs font-bold rounded-xl">+ إضافة قاعدة</button>
           </div>
           <div v-for="(rule, idx) in form.rules" :key="idx" class="p-4 bg-gray-50 rounded-2xl border border-gray-100 space-y-3">
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -97,12 +100,12 @@
               </select>
             </div>
             <textarea v-model="rule.reply" rows="2" class="w-full bg-white border border-gray-200 rounded-xl p-3 text-xs font-medium outline-none focus:border-[#0084FF] resize-none" placeholder="نص الرد..."></textarea>
-            <button type="button" @click="removeRule(idx)" class="text-xs font-bold text-red-600">حذف القاعدة</button>
+            <button type="button" @click="removeRule(idx)" :disabled="!hasPlatformAccess" class="text-xs font-bold text-red-600">حذف القاعدة</button>
           </div>
         </div>
 
         <div class="pt-4 border-t border-gray-100 flex justify-end">
-          <button type="button" @click="save" :disabled="isSaving" class="px-8 py-3 bg-[#0084FF] hover:bg-[#0073E6] text-white text-xs font-black rounded-2xl transition-all shadow-md">
+          <button type="button" @click="save" :disabled="!hasPlatformAccess || isSaving" class="px-8 py-3 bg-[#0084FF] hover:bg-[#0073E6] text-white text-xs font-black rounded-2xl transition-all shadow-md">
             {{ isSaving ? 'جاري الحفظ...' : 'حفظ الإعدادات' }}
           </button>
         </div>
@@ -114,12 +117,14 @@
 <script>
 import { ref, onMounted } from 'vue';
 import DashboardLayout from '@/layouts/DashboardLayout.vue';
+import SubscriptionLockCard from '@/components/SubscriptionLockCard.vue';
+import { usePlatformAccess } from '@/composables/usePlatformAccess';
 import api from '@/services/api';
 import { t } from '@/i18n';
 
 export default {
   name: 'MessengerAutoReply',
-  components: { DashboardLayout },
+  components: { DashboardLayout, SubscriptionLockCard },
   setup() {
     const pages = ref([]);
     const pageId = ref(null);
@@ -127,6 +132,7 @@ export default {
     const isTesting = ref(false);
     const testMessage = ref('');
     const testResult = ref(null);
+    const { hasPlatformAccess, loaded: accessLoaded, loadPlatformAccess } = usePlatformAccess();
     const form = ref({
       is_enabled: false,
       mode: 'ai',
@@ -176,6 +182,7 @@ export default {
     const removeRule = (idx) => form.value.rules.splice(idx, 1);
 
     const runTest = async () => {
+      if (!hasPlatformAccess.value) return;
       try {
         isTesting.value = true;
         const res = await api.post('/messenger/auto-reply/test-ai', {
@@ -195,6 +202,7 @@ export default {
     };
 
     const save = async () => {
+      if (!hasPlatformAccess.value) return;
       try {
         isSaving.value = true;
         const payload = { ...form.value, page_id: pageId.value };
@@ -213,9 +221,9 @@ export default {
       }
     };
 
-    onMounted(loadPages);
+    onMounted(() => { loadPlatformAccess(); loadPages(); });
 
-    return { pages, pageId, form, isSaving, isTesting, testMessage, testResult, addRule, removeRule, runTest, save, t };
+    return { pages, pageId, form, isSaving, isTesting, testMessage, testResult, hasPlatformAccess, accessLoaded, addRule, removeRule, runTest, save, t };
   },
 };
 </script>

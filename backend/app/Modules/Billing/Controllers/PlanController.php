@@ -25,6 +25,8 @@ class PlanController extends Controller
                             'name' => $plan->name,
                             'slug' => $plan->slug,
                             'messages_limit' => $plan->messages_limit,
+                            'meta_numbers_limit' => $plan->meta_numbers_limit,
+                            'telegram_enabled' => (bool) $plan->telegram_enabled,
                             'price' => $plan->price,
                             'currency' => $plan->currency,
                             'interval' => $plan->interval,
@@ -64,6 +66,8 @@ class PlanController extends Controller
                     'name' => $plan->name,
                     'slug' => $plan->slug,
                     'messages_limit' => $plan->messages_limit,
+                    'meta_numbers_limit' => $plan->meta_numbers_limit,
+                    'telegram_enabled' => (bool) $plan->telegram_enabled,
                     'price' => $plan->price,
                     'currency' => $plan->currency,
                     'interval' => $plan->interval,
@@ -91,7 +95,9 @@ class PlanController extends Controller
             $validated = $request->validate([
                 'name' => 'required|string|max:255',
                 'slug' => 'nullable|string|max:255|unique:plans',
-                'messages_limit' => 'required|integer|min:0',
+                'messages_limit' => 'nullable|integer|min:0',
+                'meta_numbers_limit' => 'nullable|integer|min:1|max:100',
+                'telegram_enabled' => 'nullable|boolean',
                 'price' => 'required|numeric|min:0',
                 'currency' => 'nullable|string|max:3',
                 'interval' => 'nullable|string|in:month,year,one_time',
@@ -107,6 +113,7 @@ class PlanController extends Controller
                 $validated['slug'] = Str::slug($validated['name']);
             }
 
+            $validated['messages_limit'] = $validated['messages_limit'] ?? 0;
             $validated['currency'] = $validated['currency'] ?? 'USD';
             $validated['interval'] = $validated['interval'] ?? 'month';
             $validated['is_active'] = $validated['is_active'] ?? true;
@@ -149,6 +156,8 @@ class PlanController extends Controller
                 'name' => 'sometimes|string|max:255',
                 'slug' => 'sometimes|string|max:255|unique:plans,slug,' . $id,
                 'messages_limit' => 'sometimes|integer|min:0',
+                'meta_numbers_limit' => 'sometimes|integer|min:1|max:100',
+                'telegram_enabled' => 'sometimes|boolean',
                 'price' => 'sometimes|numeric|min:0',
                 'currency' => 'sometimes|string|max:3',
                 'interval' => 'sometimes|string|in:month,year,one_time',

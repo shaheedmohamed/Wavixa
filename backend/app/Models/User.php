@@ -133,6 +133,8 @@ class User extends Authenticatable
             ->where(function ($query) {
                 $query->whereNull('ends_at')->orWhere('ends_at', '>', now());
             })
+            ->orderByDesc('meta_numbers_limit')
+            ->orderByDesc('telegram_enabled')
             ->latest('starts_at');
     }
 
