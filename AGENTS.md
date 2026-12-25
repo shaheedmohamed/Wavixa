@@ -1307,6 +1307,32 @@ were reset and the victim story reposted server-side (file is still in
 crm_media → new stanza, full audience, new row; old stanza REVOKE'd and
 row deleted).
 
+### Statuses invisible everywhere — burned sender-key distribution + status retry never embedded the SKDM (2026-12-25)
+
+Owner report: app-posted stories never appeared in WhatsApp — not even on
+his own phone — while the server acked them fine. Two stacked causes:
+
+1. **Burned `distributedTo`**: during the decrypt-retry storm era the SKDM
+   fanout was pairwise-encrypted onto sessions corrupted by the
+   non-transactional SessionCipher bug. Devices were marked "key delivered"
+   though the delivery was unreadable garbage, so `sendStatusMessage` never
+   re-targeted them — 1157 burned marks, own phone included. Fix: rotate —
+   delete `signalSenderKeys["status@broadcast::<ownLid>:<dev>@lid"]` from
+   the session creds while the engine is stopped; the next post creates a
+   fresh v4 key and fans the SKDM out to the full audience again.
+2. **`handleRetryReceipt` only embedded the SKDM for `@g.us`** — status
+   retries got a bare pairwise resend with no sender key inside, so a
+   device that missed the fanout could NEVER heal: five useless rounds,
+   give up, story never renders. `status@broadcast` now takes the same
+   group resend path (SKDM embedded in the payload).
+
+Verification pattern that works: post a status with
+`statusJidList=[<ownLid>@lid]` (engine direct, audience = own devices
+only, contacts see nothing), then watch `retry receipt` lines — zero
+retries means recipients decrypt on first contact. Audience-wide proof:
+`whatsapp_status_viewers` rows for the new status id (13 viewers within
+hours on the healed pipeline; the pre-fix post has zero forever).
+
 ### Phone-posted own status lands as a CONTACT story (2026-12-21)
 
 A status posted on the primary phone reaches linked devices as a normal
