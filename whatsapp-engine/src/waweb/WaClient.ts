@@ -1374,7 +1374,9 @@ export class WaClient extends EventEmitter {
       // For a FIRST group retry without keys, the member usually just lacked
       // our group SenderKey — force-replacing their healthy 1:1 session would
       // break concurrent 1:1 DMs, so only initialize when missing.
-      const isGroupRetry = cached.destinationJid.endsWith('@g.us');
+      const isGroupRetry =
+        cached.destinationJid.endsWith('@g.us') ||
+        cached.destinationJid === 'status@broadcast';
       const forceReplace = shouldForceRetrySessionReplace(isGroupRetry, attempts);
       const result = await this.query({
         tag: 'iq',
@@ -1401,7 +1403,14 @@ export class WaClient extends EventEmitter {
     // wrapper), with `participant` naming the requesting device. The
     // recipient stores our sender key from the embedded SKDM, then
     // decrypts the buffered skmsg and the "Waiting" bubble fills.
-    if (cached.destinationJid.endsWith('@g.us')) {
+    // status@broadcast retries are the SAME shape — statuses are broadcast
+    // skmsg too, and without the embedded SKDM the resend is unreadable
+    // noise: the device retries five times, gives up, and the story never
+    // renders for them (owner-reported 2026-12-25).
+    if (
+      cached.destinationJid.endsWith('@g.us') ||
+      cached.destinationJid === 'status@broadcast'
+    ) {
       const gid = cached.destinationJid;
       const meIdStr = this.creds.me?.id || '';
       const meDevice = jidDecode(meIdStr)?.device ?? 0;
