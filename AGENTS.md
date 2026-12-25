@@ -1307,6 +1307,24 @@ were reset and the victim story reposted server-side (file is still in
 crm_media → new stanza, full audience, new row; old stanza REVOKE'd and
 row deleted).
 
+### STATUS FANOUT IS THE PARTICIPANTS LIST — key-memory optimization silently killed all repeat posts (2026-12-25, THE root cause)
+
+`sendStatusMessage` originally pairwise-keyed only devices missing from
+`distributedTo` — copying the group-send optimization. **Wrong for
+statuses**: the `<participants>` section IS the fanout list the server
+uses to decide who receives the status at all — there is no server-side
+roster for status@broadcast like there is group membership for @g.us.
+First post after any key rotation: everyone keyed, full fanout, viewers
+appear. Every later post: participants collapse to zero-new-devices → the
+story reaches NOBODY — not even the poster's own phone — while the server
+still acks 200. This is why statuses "worked then died" in waves.
+Confirmed by Baileys #3277 (merged 2026-12-22, same bug, same fix:
+"statusJidList is empty, so nobody will see this status") and by
+production evidence (13 viewers on the full-fanout post, zero on the
+collapsed ones). Every audience device must get a pairwise SKDM node on
+EVERY post — redistribution cost is the protocol's design, not a bug.
+Groups keep the distributedTo memory (server fans those out by roster).
+
 ### Statuses invisible everywhere — burned sender-key distribution + status retry never embedded the SKDM (2026-12-25)
 
 Owner report: app-posted stories never appeared in WhatsApp — not even on

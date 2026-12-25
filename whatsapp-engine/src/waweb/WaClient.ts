@@ -4442,11 +4442,18 @@ export class WaClient extends EventEmitter {
       encoded,
     );
 
-    // SKDM fan-out — pairwise enc for every audience device that never got it.
+    // SKDM fan-out — pairwise enc for EVERY audience device on EVERY post.
+    // The <participants> section is not just key distribution — it IS the
+    // fanout list the server uses to decide who receives the status at all
+    // (Baileys #3277: "statusJidList is empty, so nobody will see this
+    // status"). Filtering to only devices missing the key — the old
+    // optimization — meant the first post after a key rotation reached
+    // everyone and every later post reached almost NOBODY: zero viewer
+    // receipts, nothing on the owner's own phone. Group sends may use
+    // key-memory because the server fans those out by group membership;
+    // statuses have no server-side roster, so there is no shortcut here.
     const distributedTo = state.distributedTo || {};
-    const targets = [...deviceJids].filter(
-      (d) => !distributedTo[d] && !d.endsWith(':99@s.whatsapp.net'),
-    );
+    const targets = [...deviceJids].filter((d) => !d.endsWith(':99@s.whatsapp.net'));
     const participantNodes: BinaryNode[] = [];
     const distributedNow: string[] = [];
     let includeDeviceIdentity = false;
