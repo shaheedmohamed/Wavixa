@@ -1687,3 +1687,26 @@ inaccessible because their embedded-signup tokens are expired and the system use
 permission, so their remote Meta-side deletion requires a fresh authorized Meta connection. Do not
 resurface user 17 templates outside WABA 71 unless the owner explicitly reauthorizes those legacy
 accounts. Customer/user-164 suqlive templates are unrelated and must not be deleted.
+
+### Temporary suqlive OTP fallback + webhook status dedupe (2026-12-25)
+
+Owner explicitly approved sending platform OTPs temporarily through the already-approved
+`otp_verify` AUTHENTICATION template on suqlive WABA 70 / phone 66 (`+20 11 16422782`) until
+Wavixa's own WABA 71 becomes eligible for AUTHENTICATION templates. This is controlled by
+`META_SYSTEM_OTP_FALLBACK_ENABLED=true`, `META_SYSTEM_OTP_FALLBACK_PHONE=201116422782`, and
+`META_SYSTEM_OTP_FALLBACK_TEMPLATE=otp_verify`. `SystemMetaWhatsAppService` still tries Wavixa's
+`wavixa_otp_verify` first; once that template exists and is APPROVED it automatically wins over
+the suqlive fallback. The template body mentions neither Wavixa nor suqlive; the sender display is
+suqlive, per owner instruction. A live test to `+201035649873` was accepted and delivered, and OTP
+parameters were masked in API logs.
+
+Isolation guards for this temporary mixing: system rows are `is_hidden=true`, use body prefix
+`system-template:`, bypass customer wallet debit, do not fan status events out to API-key outbound
+webhooks, and replies to system-template rows are kept out of seller-bot/order automation. Do not
+remove these guards while the fallback is active.
+
+Meta webhook dedupe formerly treated every status for the same wamid as duplicate, so `delivered`
+after `sent` never processed. `meta_test_events.dedupe_key` now includes the status fingerprint;
+synthetic verification passed (`sent` processed, first `delivered` processed, retry `delivered`
+duplicate). The test OTP row 6282 was manually corrected to delivered because its real delivered
+webhook arrived before the fix.

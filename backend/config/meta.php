@@ -165,6 +165,11 @@ return [
     */
     'system_sender_phone' => env('META_SYSTEM_SENDER_PHONE', '201035649873'),
     'system_legacy_fallback' => (bool) env('META_SYSTEM_LEGACY_FALLBACK', true),
+    'system_otp_fallback' => [
+        'enabled' => (bool) env('META_SYSTEM_OTP_FALLBACK_ENABLED', false),
+        'sender_phone' => env('META_SYSTEM_OTP_FALLBACK_PHONE'),
+        'template' => env('META_SYSTEM_OTP_FALLBACK_TEMPLATE', 'otp_verify'),
+    ],
     'system_templates' => [
         'otp' => env('META_SYSTEM_OTP_TEMPLATE', 'wavixa_otp_verify'),
         'balance_depleted' => env('META_SYSTEM_BALANCE_TEMPLATE', 'wavixa_balance_depleted'),

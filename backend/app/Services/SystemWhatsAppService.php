@@ -54,7 +54,7 @@ class SystemWhatsAppService
      */
     public static function isAvailable(): bool
     {
-        if (SystemMetaWhatsAppService::isOtpReady()) {
+        if (SystemMetaWhatsAppService::isAnyOtpChannelReady()) {
             return true;
         }
 

@@ -19,33 +19,48 @@ class SystemMetaWhatsAppService
 {
     public static function isOtpReady(): bool
     {
-        return self::templateReady((string) config('meta.system_templates.otp', 'wavixa_otp_verify'));
+        $phone = self::systemPhone();
+
+        return $phone !== null && self::templateReadyOnPhone(
+            $phone,
+            (string) config('meta.system_templates.otp', 'wavixa_otp_verify')
+        );
+    }
+
+    public static function isTemporaryOtpFallbackReady(): bool
+    {
+        if (!(bool) config('meta.system_otp_fallback.enabled', false)) {
+            return false;
+        }
+
+        $phone = self::temporaryOtpFallbackPhone();
+
+        return $phone !== null && self::templateReadyOnPhone(
+            $phone,
+            (string) config('meta.system_otp_fallback.template', 'otp_verify')
+        );
+    }
+
+    public static function isAnyOtpChannelReady(): bool
+    {
+        return self::isOtpReady() || self::isTemporaryOtpFallbackReady();
     }
 
     public static function sendOTP(string $phone, string $code): bool
     {
-        $code = preg_replace('/\D/', '', $code);
+        $components = self::otpComponents($code);
 
-        return self::sendTemplate(
+        if (self::sendTemplate(
             $phone,
             (string) config('meta.system_templates.otp', 'wavixa_otp_verify'),
-            [
-                [
-                    'type' => 'body',
-                    'parameters' => [
-                        ['type' => 'text', 'text' => $code],
-                    ],
-                ],
-                [
-                    'type' => 'button',
-                    'sub_type' => 'url',
-                    'index' => 0,
-                    'parameters' => [
-                        ['type' => 'text', 'text' => $code],
-                    ],
-                ],
-            ]
-        );
+            $components,
+            null,
+            true
+        )) {
+            return true;
+        }
+
+        return self::sendTemporaryFallbackOTP($phone, $components);
     }
 
     public static function sendBalanceDepleted(User $user): bool
@@ -110,22 +125,43 @@ class SystemMetaWhatsAppService
     public static function templateReady(string $templateName): bool
     {
         $phone = self::systemPhone();
-        if (!$phone || empty(config('meta.system_user_token'))) {
+
+        return $phone !== null && self::templateReadyOnPhone($phone, $templateName);
+    }
+
+    protected static function sendTemporaryFallbackOTP(string $recipientPhone, array $components): bool
+    {
+        if (!(bool) config('meta.system_otp_fallback.enabled', false)) {
             return false;
         }
 
-        $template = self::template($templateName, (int) $phone->waba_id);
+        $fallbackPhone = self::temporaryOtpFallbackPhone();
+        if (!$fallbackPhone) {
+            Log::warning('SystemMetaWhatsAppService: temporary OTP fallback phone is not connected');
+            return false;
+        }
 
-        return $template?->status === MetaTestTemplate::STATUS_APPROVED;
+        return self::sendTemplate(
+            $recipientPhone,
+            (string) config('meta.system_otp_fallback.template', 'otp_verify'),
+            $components,
+            $fallbackPhone,
+            true
+        );
     }
 
-    protected static function sendTemplate(string $to, string $templateName, array $components = []): bool
-    {
-        $phone = self::systemPhone();
+    protected static function sendTemplate(
+        string $to,
+        string $templateName,
+        array $components = [],
+        ?MetaTestPhoneNumber $overridePhone = null,
+        bool $hidden = false
+    ): bool {
+        $phone = $overridePhone ?: self::systemPhone();
         $token = config('meta.system_user_token');
 
         if (!$phone) {
-            Log::warning('SystemMetaWhatsAppService: official system phone is not connected');
+            Log::warning('SystemMetaWhatsAppService: official sender phone is not connected');
             return false;
         }
 
@@ -186,6 +222,7 @@ class SystemMetaWhatsAppService
                 'raw_payload' => $result,
                 'status' => MetaTestMessage::STATUS_SENT,
                 'sent_at' => now(),
+                'is_hidden' => $hidden,
             ]);
 
             return true;
@@ -203,6 +240,7 @@ class SystemMetaWhatsAppService
                     'status' => MetaTestMessage::STATUS_FAILED,
                     'error_message' => mb_substr($e->getMessage(), 0, 1000),
                     'failed_at' => now(),
+                    'is_hidden' => $hidden,
                 ]);
             } catch (\Throwable $loggingException) {
                 Log::debug('SystemMetaWhatsAppService: failed message log write failed: ' . $loggingException->getMessage());
@@ -211,6 +249,17 @@ class SystemMetaWhatsAppService
             Log::warning('SystemMetaWhatsAppService: official send failed: ' . $e->getMessage());
             return false;
         }
+    }
+
+    protected static function templateReadyOnPhone(MetaTestPhoneNumber $phone, string $templateName): bool
+    {
+        if (empty(config('meta.system_user_token'))) {
+            return false;
+        }
+
+        $template = self::template($templateName, (int) $phone->waba_id);
+
+        return $template?->status === MetaTestTemplate::STATUS_APPROVED;
     }
 
     protected static function template(string $name, int $wabaId): ?MetaTestTemplate
@@ -223,7 +272,16 @@ class SystemMetaWhatsAppService
 
     protected static function systemPhone(): ?MetaTestPhoneNumber
     {
-        $configured = (string) config('meta.system_sender_phone', '201035649873');
+        return self::phoneByNumber((string) config('meta.system_sender_phone', '201035649873'));
+    }
+
+    protected static function temporaryOtpFallbackPhone(): ?MetaTestPhoneNumber
+    {
+        return self::phoneByNumber((string) config('meta.system_otp_fallback.sender_phone', ''));
+    }
+
+    protected static function phoneByNumber(string $configured): ?MetaTestPhoneNumber
+    {
         $digits = PhoneNormalizer::digits($configured);
 
         if ($digits === '') {
@@ -236,6 +294,28 @@ class SystemMetaWhatsAppService
             ->orderByDesc('id')
             ->get()
             ->first(fn ($phone) => PhoneNormalizer::digits($phone->phone_number) === $digits);
+    }
+
+    protected static function otpComponents(string $code): array
+    {
+        $code = preg_replace('/\D/', '', $code);
+
+        return [
+            [
+                'type' => 'body',
+                'parameters' => [
+                    ['type' => 'text', 'text' => $code],
+                ],
+            ],
+            [
+                'type' => 'button',
+                'sub_type' => 'url',
+                'index' => 0,
+                'parameters' => [
+                    ['type' => 'text', 'text' => $code],
+                ],
+            ],
+        ];
     }
 
     protected static function bodyComponent(array $values): array

@@ -810,15 +810,17 @@ class MetaTestMessagingService
 
         $message->update($updates);
 
-        \App\Services\ApiKeyWebhookService::dispatch((int) $message->user_id, 'message.status', [
-            'message_id' => $message->id,
-            'wamid' => $metaMessageId,
-            'status' => $status,
-            'to' => $message->to_phone,
-            'phone_number_id' => $message->phone_number_id,
-            'pricing_category' => $meta['pricing']['category'] ?? $message->pricing_category,
-            'error' => $error,
-        ], $message->phone_number_id);
+        if (!str_starts_with((string) $message->body, 'system-template:')) {
+            \App\Services\ApiKeyWebhookService::dispatch((int) $message->user_id, 'message.status', [
+                'message_id' => $message->id,
+                'wamid' => $metaMessageId,
+                'status' => $status,
+                'to' => $message->to_phone,
+                'phone_number_id' => $message->phone_number_id,
+                'pricing_category' => $meta['pricing']['category'] ?? $message->pricing_category,
+                'error' => $error,
+            ], $message->phone_number_id);
+        }
 
         // Instant local billable counter + estimated spend — drives the
         // admin spend limit between pricing_analytics syncs.

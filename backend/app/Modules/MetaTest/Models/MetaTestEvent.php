@@ -19,6 +19,7 @@ class MetaTestEvent extends Model
         'payload',
         'phone_number',
         'meta_message_id',
+        'dedupe_key',
         'waba_id',
         'status',
         'error_message',

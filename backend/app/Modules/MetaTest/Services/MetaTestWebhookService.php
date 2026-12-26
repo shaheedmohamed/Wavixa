@@ -84,6 +84,9 @@ class MetaTestWebhookService
 
                 $eventType = $this->determineEventType($value, $field);
                 $messageId = $this->extractMessageId($value);
+                $dedupeKey = $messageId
+                    ? $messageId . '|' . ($this->extractStatusFingerprint($value) ?? '')
+                    : null;
 
                 $event = MetaTestEvent::create([
                     'user_id' => $userId,
@@ -91,13 +94,14 @@ class MetaTestWebhookService
                     'payload' => $data,
                     'phone_number' => $this->extractPhone($value),
                     'meta_message_id' => $messageId,
+                    'dedupe_key' => $dedupeKey,
                     'waba_id' => $wabaId,
                     'status' => MetaTestEvent::STATUS_RECEIVED,
                     'meta_signature' => $signatureHeader,
                 ]);
 
                 // Meta retries deliveries; record the event but skip re-processing.
-                if ($messageId && MetaTestEvent::where('meta_message_id', $messageId)
+                if ($dedupeKey && MetaTestEvent::where('dedupe_key', $dedupeKey)
                     ->where('event_type', $eventType)
                     ->where('status', MetaTestEvent::STATUS_PROCESSED)
                     ->where('id', '!=', $event->id)
@@ -174,6 +178,18 @@ class MetaTestWebhookService
         return null;
     }
 
+    protected function extractStatusFingerprint(array $value): ?string
+    {
+        if (empty($value['statuses']) || !is_array($value['statuses'])) {
+            return null;
+        }
+
+        return implode(',', array_map(
+            fn ($status) => (string) ($status['status'] ?? 'unknown'),
+            $value['statuses']
+        ));
+    }
+
     protected function processEvent(MetaTestEvent $event, ?string $wabaId, array $value, bool $signatureValid): void
     {
         if (!$signatureValid) {
@@ -218,6 +234,9 @@ class MetaTestWebhookService
                     }
                     $stored = $this->messaging->storeIncomingMessage($userId ?? 0, $message, $wabaId ?? '');
                     if ($stored) {
+                        if ($this->isSystemTemplateReply($stored)) {
+                            continue;
+                        }
                         if ($this->handleOrderConfirmationTap($stored)) {
                             continue;
                         }
@@ -384,6 +403,13 @@ class MetaTestWebhookService
         } catch (\Throwable $e) {
             Log::debug('MetaTestWebhookService: seller bot dispatch failed: ' . $e->getMessage());
         }
+    }
+
+    protected function isSystemTemplateReply(MetaTestMessage $message): bool
+    {
+        $parent = $message->replyTo;
+
+        return $parent !== null && str_starts_with((string) $parent->body, 'system-template:');
     }
 
     /**
