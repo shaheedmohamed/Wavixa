@@ -930,6 +930,7 @@ export function createRoutes(deps: RouteDependencies): express.Router {
       logger.warn({ sessionId, to, sessionState }, 'send rejected: session not live');
       res.status(409).json({
         success: false,
+        code: 'SESSION_NOT_CONNECTED',
         message: `Session is not connected to WhatsApp (state: ${sessionState || 'missing'}) — pair a device first`,
       });
       return;

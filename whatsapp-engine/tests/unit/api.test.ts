@@ -12,6 +12,7 @@ import { HealthMonitor } from '../../src/monitoring/HealthMonitor.js';
 import { MetricsCollector } from '../../src/monitoring/MetricsCollector.js';
 import {
   parseGroupParticipant,
+  protocolEditAttribute,
   shouldForceRetrySessionReplace,
   shouldIncludeDeviceIdentityForType,
 } from '../../src/waweb/WaClient.js';
@@ -135,6 +136,15 @@ describe('Internal REST API & Endpoint Contracts', () => {
     expect(shouldIncludeDeviceIdentityForType('pkmsg')).toBe(true);
     expect(shouldIncludeDeviceIdentityForType('msg')).toBe(false);
     expect(shouldIncludeDeviceIdentityForType('skmsg')).toBe(false);
+
+    // Revokes/edits must keep their top-level edit attribute on BOTH the
+    // pairwise and group sender-key paths — without it phones ignore the
+    // protocolMessage entirely.
+    expect(protocolEditAttribute('REVOKE')).toBe('7');
+    expect(protocolEditAttribute(0)).toBe('7');
+    expect(protocolEditAttribute('MESSAGE_EDIT')).toBe('1');
+    expect(protocolEditAttribute(14)).toBe('1');
+    expect(protocolEditAttribute(undefined)).toBeUndefined();
 
     expect(shouldForceRetrySessionReplace(true, 1)).toBe(false);
     expect(shouldForceRetrySessionReplace(true, 2)).toBe(true);

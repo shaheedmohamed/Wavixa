@@ -197,6 +197,20 @@ export const bytesToCrockford = (buffer: Buffer): string => {
 // tests/unit/api.test.ts — do not widen this condition.
 export const shouldIncludeDeviceIdentityForType = (type: string): boolean => type === 'pkmsg';
 
+/**
+ * WhatsApp clients only apply protocol payloads when the stanza declares
+ * its kind in the top-level `edit` attribute: 1 = edit, 7 = sender revoke,
+ * 8 = admin revoke. Without it the ciphertext decrypts but phones ignore
+ * the protocolMessage (or render a broken shell) — most visibly in groups,
+ * whose sender-key path must carry the same attribute as pairwise sends.
+ */
+export const protocolEditAttribute = (type: unknown): '1' | '7' | undefined =>
+  type === 'REVOKE' || type === 0
+    ? '7'
+    : type === 'MESSAGE_EDIT' || type === 14
+      ? '1'
+      : undefined;
+
 export const shouldForceRetrySessionReplace = (isGroup: boolean, attempts: number): boolean =>
   !isGroup || attempts >= 2;
 
@@ -4044,12 +4058,7 @@ export class WaClient extends EventEmitter {
     const protocolType = (
       message.protocolMessage as { type?: unknown } | undefined
     )?.type;
-    const editAttr =
-      protocolType === 'REVOKE' || protocolType === 0
-        ? '7'
-        : protocolType === 'MESSAGE_EDIT' || protocolType === 14
-          ? '1'
-          : undefined;
+    const editAttr = protocolEditAttribute(protocolType);
     // `to` carries the routing identity (@lid for migrated accounts), so the
     // PN form rides along as peer_recipient_pn — the server needs both to
     // route a LID-addressed DM (whatsapp-web behavior for all migrated sends,
@@ -4295,6 +4304,9 @@ export class WaClient extends EventEmitter {
       });
     }
 
+    const editAttr = protocolEditAttribute(
+      (message.protocolMessage as { type?: unknown } | undefined)?.type,
+    );
     const stanza: BinaryNode = {
       tag: 'message',
       attrs: {
@@ -4304,6 +4316,7 @@ export class WaClient extends EventEmitter {
           stanzaType ??
           (message.conversation || message.extendedTextMessage ? 'text' : 'media'),
         addressing_mode: addressingMode,
+        ...(editAttr ? { edit: editAttr } : {}),
       },
       content,
     };
