@@ -80,6 +80,23 @@ describe('incoming decrypt retry budget', () => {
     expect(retry?.attrs.count).toBe('5');
   });
 
+  it('shares one budget between fanout and PN/LID pairwise resend forms', async () => {
+    const sid = `test_retry_${Date.now()}_${Math.random().toString(16).slice(2)}`;
+    cleanup.push(budgetFile(sid));
+    const client = makeClient(sid);
+    const fanout = stanza('M_ALIAS');
+    fanout.attrs.participant_pn = '201097165563';
+    fanout.attrs.participant_lid = '999888777:0@lid';
+    const pairwise = stanza('M_ALIAS');
+    delete pairwise.attrs.participant;
+    pairwise.attrs.from = '999888777:0@lid';
+
+    for (let i = 0; i < 3; i++) await client.sendRetryRequest(fanout);
+    for (let i = 0; i < 5; i++) await client.sendRetryRequest(pairwise);
+
+    expect(client.sent).toHaveLength(5);
+  });
+
   it('keeps the budget across socket/client restarts', async () => {
     const sid = `test_retry_${Date.now()}_${Math.random().toString(16).slice(2)}`;
     const file = budgetFile(sid);

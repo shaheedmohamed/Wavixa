@@ -595,6 +595,54 @@ storm from harmless redelivery noise. Redelivered poisoned stanzas still
 log failures after the fix (they're acked, but the peer resends already in
 flight keep arriving once); what matters is zero new retry requests.
 
+### Retry-resend duplicates starved live chats (2026-12-28, RESOLVED)
+
+Owner symptom: a customer message («لأطفال» from «٤٤١٢ احمد علي ص2») was
+visible in official WhatsApp but missing from CareBot in same-minute
+screenshots. The row was NOT lost: CRM rows 467474-467476 prove the group/DM
+copies landed ~18-32s late (wire `timestamp` vs `created_at`). Journal
+comparison trap: DB timestamps are UTC while `journalctl` arguments/display
+here are server-local CET — search one hour later for winter UTC+1 evidence.
+The delay cluster coincided with a status decrypt/resend burst, not a mobile
+chat-list filter.
+
+Postmortem metrics for 2026-12-27: 38,940 decrypt failures across only
+3,008 unique ids (~13 copies/id). First-error classification: 1,485 pairwise
+`Key used already…`, 1,346 `skmsg iteration … already consumed`, only 129
+true `No sender key`. In other words the storm was mostly REPLAYS, not
+missing keys. Because decrypts are transactional, a consumed pairwise key or
+sender-key iteration is proof another copy already verified successfully;
+asking the peer to resend it again cannot rewind the key and only creates
+more poisoned copies. Retry budgeting also split across transport shapes
+(`participant` fanout vs pairwise resend `from`, PN vs LID, device suffix).
+
+Engine fix in `WaClient.ts` + `SessionCipher.ts`:
+
+- successful enc types are cached for 6h by message id + canonical author
+  (PN-preferred, device suffix stripped) and marked as soon as plaintext
+  decrypt consumes the key; duplicate transport copies are skipped before
+  decrypt and never trigger a new retry;
+- `SessionCipher` now distinguishes `Key used already` from `Key never
+  filled` instead of the ambiguous combined error;
+- consumed skmsg iterations and consumed pairwise keys suppress retry
+  requests entirely; genuine `No sender key`, `Key never filled`, Bad MAC,
+  missing-session failures still retry;
+- retry budget keys use the same PN-preferred canonical author, so fanout
+  and pairwise-resend copies share one 5-attempt budget instead of parallel
+  budgets (production ids previously showed 9-11 requests).
+
+Verification: full engine suite **54/54** + `tsc`. Production proof after
+restart: the first finite replay tail had 25 decrypt failures, 24
+`consumed-key replay suppressed`, and **zero** `sent decryption retry
+request` lines. Later live traffic proved the distinction is correct:
+genuine `No sender key` failures still produced retry count 1/2 and then a
+successful copy, while consumed duplicates stayed suppressed; incoming CRM
+rows were landing with `created_at - timestamp` of 0-2s (vs 18-32s in the
+incident) and the engine's steady-state CPU measured ~0.2% over a 10s
+sample. Do not "fix" remaining failure lines by restarting again — they are
+usually already-in-flight duplicates draining; the important count is new
+retry requests.
+
 ### WhatsApp mass logout + pairing refusal — deprecated client build (2026-12-22, RESOLVED)
 
 Every linked session dropped simultaneously at ~00:02 and NOTHING could
@@ -1710,3 +1758,79 @@ after `sent` never processed. `meta_test_events.dedupe_key` now includes the sta
 synthetic verification passed (`sent` processed, first `delivered` processed, retry `delivered`
 duplicate). The test OTP row 6282 was manually corrected to delivered because its real delivered
 webhook arrived before the fix.
+
+## Platform-sales «البياع» on Wavixa official number (2026-12-27)
+
+Phone 67 (`+20 10 35649873`, user 17, WABA 71) can run in `bot_mode=platform` via
+`seller_bot_settings` (settings row id 3). Platform mode bypasses the store/COD pipeline and sells
+Wavixa itself using live `plans` rows plus `seller_bot_knowledge`; never resurrect legacy inactive
+plan prices. It must not promise absolute ban protection: the truthful claim is official Meta Cloud
+API compliance/reduced risk, never «ضد الحظر 100%».
+
+Production behaviors added after live debugging:
+
+- Incoming images are downloaded through `MetaTestMessagingService::getMediaInfo`, OCR/described by
+  Gemini/OpenRouter vision, cached in `raw_payload.image_analysis`, injected into context as
+  «صورة/سكرينشوت — وصف/OCR», and batch merging in `ProcessSellerBotMessageJob` performs the same
+  analysis. Unsupported platform messages get a clarification prompt rather than silence.
+- Every platform turn injects deterministic account lookup from `users.phone_number` using the
+  customer's WhatsApp digits: registered yes/no, name, plan/status, onboarding, and connected Meta
+  numbers. The prompt must use the registered first name and must not tell an existing user to
+  register again; unregistered leads go first to `https://wavixa.net/register`, registered users with
+  no number go to `https://wavixa.net/meta/connect`.
+- WhatsApp Business coexistence echoes from the official number are human takeover EXCEPT the exact
+  automatic greeting «اهلا بك يا فندم اقدر اساعدك ازاي» (normalized). Real owner texts pause the bot
+  for `human_pause_minutes`; stealth `..` still parks indefinitely and `...`/resume wakes. A
+  last-moment send guard also inspects recent echo rows so an owner typing while the AI is generating
+  suppresses the bot's send before it races out. Cloud-API echoes matching an existing outgoing wamid
+  are ignored defensively.
+- Platform handoffs notify the owner but do NOT auto-silence the bot; only actual owner/Business-app
+  typing or explicit stealth markers silence it. If the owner is outside the 24h session window,
+  handoff notification falls back to the approved `wavixa_system_incident_notice_u` UTILITY template
+  (type «متابعة عميل البياع») rather than being dropped.
+- Owner Business-app echoes are merged into seller-bot chronological context as
+  `human_or_store` messages (raw_payload.to holds the customer), so the bot can continue from what the
+  human already told the customer.
+
+### Embedded Signup v4 compatibility note (2026-12-27)
+
+Meta deprecated Embedded Signup v2/v3 on 2026-10-15; requests are now served as v4 and legacy
+`sessionInfoVersion` overrides no longer apply. Wavixa's JS launcher must NOT send
+`sessionInfoVersion` in `FB.login` extras — v4 still returns version-3-shaped session info without
+that override. Keep `META_SESSION_INFO_VERSION` empty; `featureType: whatsapp_business_app_onboarding`
+is still required for the Coexistence launch selector. If a customer screenshots Facebook's
+«هذا المحتوى غير متوفر الآن» before any backend connection/log row exists, the failure happened inside
+Meta's client-side popup, not in Wavixa's token exchange; check whether they are inside WhatsApp's
+in-app browser and whether the Login for Business configuration itself is a current v4/v5 config.
+
+### External-browser escape for Embedded Signup links (2026-12-27)
+
+`frontend/index.html` contains an inline early gate for `/meta/connect` and `/onboard/meta/*` when the
+user agent contains `WhatsApp`. It tries Android `intent://` with Chrome, then shows a tappable gate
+with a generic Android-browser intent, iOS `googlechromes://`, copy-link fallback, and instructions.
+This is necessarily best-effort: WhatsApp/iOS do not provide a standards-compliant way to force every
+HTTPS link to open externally; do not remove the fallback UI or pretend the automatic jump is guaranteed.
+
+### `business_management` approval does not mutate existing tokens (2026-12-27)
+
+App Review approval for `business_management` is not retroactive. On 2026-12-27 the existing
+`META_SYSTEM_USER_TOKEN` was still a SYSTEM_USER token with only
+`whatsapp_business_management` + `whatsapp_business_messaging`; connection 29's token likewise
+actually lacked `business_management` although its stored `scopes` copied `config('meta.scopes')`.
+`MetaTestConnectionManager::handleEmbeddedSignupCallback` now persists the scopes returned by
+`/debug_token` instead of the intended config scopes and logs `meta embedded_signup_scope_missing`
+when `business_management` is absent. After approval, the system-user token was regenerated and installed on 2026-12-27; verified actual
+scopes are now `business_management`, `whatsapp_business_management`, `whatsapp_business_messaging`,
+`public_profile`, non-expiring. Any pre-v4/v5 Login for Business configuration must still be
+recreated/updated in the App Dashboard — approval/token regeneration does not change that artifact.
+
+### Credit-line discovery status (2026-12-28)
+
+Wavixa's owning Business Portfolio for WABA `915253161578164` is `WhatsappServer` /
+business id `2410408732742480` (discovered through WABA field `owner_business_info`). After the owner
+set the system user's Finance Role, `/{business_id}/business_invoices` became accessible (empty data),
+so the finance-role update is working. `/{business_id}/extendedcredits` still returns
+`Application does not have permission for this action`; this now points to the business not having a
+WHATSAPP_BUSINESS extended credit line / credit-sharing entitlement, rather than the basic
+`business_management` token scope being missing. Do not assume attaching credit is possible until Meta
+grants the line and `META_CREDIT_LINE_ID` can be configured.

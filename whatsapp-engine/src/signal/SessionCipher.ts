@@ -217,7 +217,13 @@ export class SessionCipher {
 
     this.fillMessageKeys(chain, message.counter);
     if (!chain.messageKeys[message.counter]) {
-      throw new Error('Key used already or never filled');
+      // Keys are deleted only after a verified decrypt and skipped keys are
+      // never evicted, so a missing key behind the chain head is proof of a
+      // replay — not a session-bootstrap failure worth another retry round.
+      if (chain.chainKey.counter >= message.counter) {
+        throw new Error('Key used already');
+      }
+      throw new Error('Key never filled');
     }
     const messageKey = chain.messageKeys[message.counter]!;
     delete chain.messageKeys[message.counter];

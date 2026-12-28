@@ -214,6 +214,44 @@ export const protocolEditAttribute = (type: unknown): '1' | '7' | undefined =>
 export const shouldForceRetrySessionReplace = (isGroup: boolean, attempts: number): boolean =>
   !isGroup || attempts >= 2;
 
+/** Strip only the multi-device `:device` suffix; PN/LID server identity stays intact. */
+export const bareWireJid = (jid: unknown): string => {
+  const raw = String(jid || '');
+  const decoded = jidDecode(raw);
+  return decoded ? jidEncode(decoded.user, decoded.server) : raw.replace(/:\d+(?=@)/, '');
+};
+
+/**
+ * Retry resends often change transport shape: an skmsg arrives from
+ * status@broadcast with the author in participant, while its pairwise resend
+ * arrives directly from that author. The decrypt dedupe key must therefore use
+ * the author identity, not the transport `from`.
+ */
+export const incomingDecryptCacheKey = (
+  attrs: Record<string, unknown>,
+  normalizeAuthor?: (jid: string) => string,
+): string | null => {
+  const id = String(attrs.id || '');
+  const bareAuthor = bareWireJid(
+    attrs.participant || attrs.participant_pn || attrs.participant_lid || attrs.from,
+  );
+  const author = normalizeAuthor ? normalizeAuthor(bareAuthor) : bareAuthor;
+  return id && author ? `${id}|${author}` : null;
+};
+
+/**
+ * Sender-key iterations are committed only after plaintext verification.
+ * "already consumed" therefore means another copy of this stanza already
+ * decrypted — a retry cannot rewind that iteration and only manufactures
+ * more poisoned copies.
+ */
+export const isConsumedSkmsgError = (message: unknown): boolean =>
+  typeof message === 'string' && /^skmsg iteration \d+ already consumed/.test(message);
+
+/** Pairwise message keys are deleted only after a verified successful decrypt. */
+export const isConsumedPairwiseError = (message: unknown): boolean =>
+  typeof message === 'string' && message.includes('Key used already');
+
 export function parseGroupParticipant(attrs: Record<string, unknown>): {
   jid: string;
   lid?: string;
@@ -640,9 +678,16 @@ export class WaClient extends EventEmitter {
           return rank(a.attrs.type) - rank(b.attrs.type);
         });
         let decryptedAny = false;
+        let sawConsumedDecryptFailure = false;
+        let sawOtherDecryptFailure = false;
+        const decryptCacheKey = this.incomingDecryptCacheKeyForNode(node);
+        const priorSuccessfulTypes = this.successfulEncTypes(decryptCacheKey);
         for (const encNode of encNodes) {
           try {
-            const encType = encNode.attrs.type;
+            const encType = String(encNode.attrs.type || '');
+            if (priorSuccessfulTypes.has(encType)) {
+              continue;
+            }
             const ciphertext = encNode.content as Buffer;
             if (!Buffer.isBuffer(ciphertext)) continue;
             // LID-era group stanzas carry participant_pn/participant_lid
@@ -672,6 +717,10 @@ export class WaClient extends EventEmitter {
                         )
                       : undefined;
               if (!pt) return { plaintext: undefined, decoded: undefined };
+              // The Signal key is consumed at this point even if protobuf
+              // decoding or our content normalization later fails — retries
+              // cannot make that key decryptable again.
+              this.markSuccessfulEncType(decryptCacheKey, encType);
               // strip random pad (last byte = pad length)
               const padLen = pt[pt.length - 1]!;
               const unpadded =
@@ -690,6 +739,7 @@ export class WaClient extends EventEmitter {
             });
             if (!plaintext || !decoded) continue;
             decryptedAny = true;
+            this.markSuccessfulEncType(decryptCacheKey, encType);
 
             // Protocol-level payloads (history sync, key shares, edits) are
             // not chat messages — route them to their own handlers. Own-phone
@@ -1000,6 +1050,15 @@ export class WaClient extends EventEmitter {
               raw: decoded,
             });
           } catch (decErr) {
+            const decryptErrorMessage = decErr instanceof Error ? decErr.message : String(decErr);
+            if (
+              isConsumedSkmsgError(decryptErrorMessage) ||
+              isConsumedPairwiseError(decryptErrorMessage)
+            ) {
+              sawConsumedDecryptFailure = true;
+            } else {
+              sawOtherDecryptFailure = true;
+            }
             logger.debug(
               { from: node.attrs.from, id: node.attrs.id, err: decErr },
               'incoming message decrypt failed',
@@ -1009,7 +1068,7 @@ export class WaClient extends EventEmitter {
             // moments later inside their next pairwise message. Buffer the
             // stanza and re-dispatch it on key arrival instead of losing the
             // message (the same recovery "Waiting for this message" rows get).
-            if (encNode.attrs.type === 'skmsg') {
+            if (encNode.attrs.type === 'skmsg' && !isConsumedSkmsgError(decryptErrorMessage)) {
               this.bufferUndecryptable(node);
             }
           }
@@ -1018,6 +1077,29 @@ export class WaClient extends EventEmitter {
         // ask the sender to re-encrypt with fresh keys. Without this the
         // message is silently lost — the sender sees it delivered, we see nothing.
         if (encNodes.length && !decryptedAny) {
+          // A concurrent copy may have finished AFTER this stanza entered
+          // its decrypt lock — consult the live cache again, not only the
+          // snapshot taken before the loop.
+          const latestSuccessfulTypes = this.successfulEncTypes(decryptCacheKey);
+          // Enc payloads are alternate copies of the same wire message (or a
+          // pairwise SKDM companion). Once ANY copy decrypted, a duplicate
+          // that now fails is key-consumption noise — asking the peer for yet
+          // another resend only multiplies the storm.
+          const isDuplicateOfDecryptedCopy = latestSuccessfulTypes.size > 0;
+          if (isDuplicateOfDecryptedCopy) {
+            logger.debug(
+              { id: node.attrs.id, from: node.attrs.from },
+              'duplicate decrypted stanza skipped — no new retry request',
+            );
+            break;
+          }
+          if (sawConsumedDecryptFailure && !sawOtherDecryptFailure) {
+            logger.debug(
+              { id: node.attrs.id, from: node.attrs.from },
+              'consumed-key replay suppressed — cannot be healed by retry',
+            );
+            break;
+          }
           // One delayed re-attempt — a send that fails during a socket flap
           // otherwise drops the request (and the message) permanently. If
           // that also fails the node is queued and flushed on the next
@@ -1200,6 +1282,74 @@ export class WaClient extends EventEmitter {
     }
   >();
   private readonly retryAttempts = new Map<string, number>();
+
+  /**
+   * Enc types that already decrypted successfully for an incoming message.
+   * WhatsApp retry resends arrive in several transport copies; once one copy
+   * consumed the Signal key, every duplicate necessarily fails with
+   * "key already consumed". Treating that as a fresh decrypt failure starts
+   * another retry round — the status@broadcast storm that starved live chats.
+   */
+  private readonly decryptedEncTypeCache = new Map<
+    string,
+    { types: Set<string>; at: number }
+  >();
+  private static readonly DECRYPTED_ENC_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
+  private static readonly MAX_DECRYPTED_ENC_CACHE_ENTRIES = 10000;
+  private lastDecryptedEncCachePrune = 0;
+
+  /** Prefer the phone-number identity so PN fanout and LID pairwise resends dedupe together. */
+  private incomingDecryptCacheKeyForNode(node: BinaryNode): string | null {
+    const pnAttr = node.attrs.sender_pn || node.attrs.participant_pn;
+    const lidAttr = node.attrs.sender_lid || node.attrs.participant_lid;
+    if (pnAttr && lidAttr) {
+      this.seedLidMappings([
+        {
+          pn: `${String(pnAttr).split('@')[0]}@s.whatsapp.net`,
+          lid: bareWireJid(lidAttr),
+        },
+      ]);
+    }
+    return incomingDecryptCacheKey(node.attrs, (author) => {
+      if (!author.endsWith('@lid')) return author;
+      const pn = this.lidToPnCache.get(author);
+      return pn ? bareWireJid(pn) : author;
+    });
+  }
+
+  private successfulEncTypes(key: string | null): Set<string> {
+    if (!key) return new Set();
+    const now = Date.now();
+    if (now - this.lastDecryptedEncCachePrune > 60_000) {
+      this.lastDecryptedEncCachePrune = now;
+      const cutoff = now - WaClient.DECRYPTED_ENC_CACHE_TTL_MS;
+      for (const [k, entry] of this.decryptedEncTypeCache) {
+        if (entry.at < cutoff) this.decryptedEncTypeCache.delete(k);
+      }
+    }
+    const entry = this.decryptedEncTypeCache.get(key);
+    if (!entry) return new Set();
+    entry.at = now;
+    return entry.types;
+  }
+
+  private markSuccessfulEncType(key: string | null, type: string): void {
+    if (!key || !type) return;
+    const now = Date.now();
+    let entry = this.decryptedEncTypeCache.get(key);
+    if (!entry) {
+      entry = { types: new Set(), at: now };
+      this.decryptedEncTypeCache.set(key, entry);
+    }
+    entry.types.add(type);
+    entry.at = now;
+    while (this.decryptedEncTypeCache.size > WaClient.MAX_DECRYPTED_ENC_CACHE_ENTRIES) {
+      const oldest = this.decryptedEncTypeCache.keys().next().value;
+      if (!oldest) break;
+      this.decryptedEncTypeCache.delete(oldest);
+    }
+  }
+
   private sentCacheDirty = false;
   private sentCacheTimer: NodeJS.Timeout | null = null;
   private static readonly SENT_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
@@ -1836,7 +1986,24 @@ export class WaClient extends EventEmitter {
     const sender = jidDecode(rawSender);
     if (!sender) return;
 
-    const key = `${msgId}|${rawSender}`;
+    const pnAttr = node.attrs.sender_pn || node.attrs.participant_pn;
+    const lidAttr = node.attrs.sender_lid || node.attrs.participant_lid;
+    if (pnAttr && lidAttr) {
+      this.seedLidMappings([
+        {
+          pn: `${String(pnAttr).split('@')[0]}@s.whatsapp.net`,
+          lid: bareWireJid(lidAttr),
+        },
+      ]);
+    }
+    // The same message arrives first as group/status fanout (author in
+    // participant) and then as a pairwise resend (author in from). Canonical
+    // PN-preferred identity keeps one retry budget across both shapes.
+    const bareSender = bareWireJid(rawSender);
+    const canonicalSender = bareSender.endsWith('@lid')
+      ? bareWireJid(this.lidToPnCache.get(bareSender) || bareSender)
+      : bareSender;
+    const key = `${msgId}|${canonicalSender}`;
     const count = this.nextRetryRequestCount(key, this.incomingEncRetryCount(node));
     if (count === null) {
       logger.debug(

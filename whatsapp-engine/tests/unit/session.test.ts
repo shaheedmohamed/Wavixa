@@ -1,8 +1,24 @@
-import { describe, it, expect } from 'vitest';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import { afterEach, describe, it, expect } from 'vitest';
 import { SessionStateMachine } from '../../src/session/SessionStateMachine.js';
 import { MemorySessionStore } from '../../src/session/SessionStore.js';
 import { KeyStore } from '../../src/identity/KeyStore.js';
 import { Session } from '../../src/session/Session.js';
+import { FileCredsStore } from '../../src/waweb/WaCreds.js';
+
+const tempCredsDirs: string[] = [];
+
+function tempCredsStore(): FileCredsStore {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wavixa-session-test-creds-'));
+  tempCredsDirs.push(dir);
+  return new FileCredsStore(dir);
+}
+
+afterEach(() => {
+  for (const dir of tempCredsDirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
+});
 
 describe('Multi-Device Session Management & State Machine', () => {
   it('SessionStateMachine enforces valid transitions and rejects illegal jumps', () => {
@@ -40,6 +56,7 @@ describe('Multi-Device Session Management & State Machine', () => {
       store,
       keyStore,
       workerId: 'worker-1',
+      credsStore: tempCredsStore(),
     });
 
     // 1. Connect with QR
@@ -68,11 +85,12 @@ describe('Multi-Device Session Management & State Machine', () => {
       sessionId: 'test_session_phone',
       store,
       keyStore,
+      credsStore: tempCredsStore(),
     });
 
     const result = await session.connect('201011679726');
     expect(result.mode).toBe('phone');
-    expect(result.code).toMatch(/^[2-9A-Z]{4}-[2-9A-Z]{4}$/);
+    expect(result.code).toMatch(/^[123456789ABCDEFGHJKLMNPQRSTVWXYZ]{4}-[123456789ABCDEFGHJKLMNPQRSTVWXYZ]{4}$/);
 
     const activePairing = session.getPairingCode();
     expect(activePairing?.code).toBe(result.code);

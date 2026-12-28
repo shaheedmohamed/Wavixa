@@ -11,6 +11,10 @@ import { IdempotencyManager } from '../../src/safety/IdempotencyManager.js';
 import { HealthMonitor } from '../../src/monitoring/HealthMonitor.js';
 import { MetricsCollector } from '../../src/monitoring/MetricsCollector.js';
 import {
+  bareWireJid,
+  incomingDecryptCacheKey,
+  isConsumedPairwiseError,
+  isConsumedSkmsgError,
   parseGroupParticipant,
   protocolEditAttribute,
   shouldForceRetrySessionReplace,
@@ -149,6 +153,31 @@ describe('Internal REST API & Endpoint Contracts', () => {
     expect(shouldForceRetrySessionReplace(true, 1)).toBe(false);
     expect(shouldForceRetrySessionReplace(true, 2)).toBe(true);
     expect(shouldForceRetrySessionReplace(false, 1)).toBe(true);
+
+    expect(bareWireJid('62685265805312:0@lid')).toBe('62685265805312@lid');
+    const fanoutKey = incomingDecryptCacheKey({
+      id: 'AC850150CD656253B96A244B9BA6A740',
+      from: 'status@broadcast',
+      participant: '62685265805312:0@lid',
+    });
+    const pairwiseResendKey = incomingDecryptCacheKey({
+      id: 'AC850150CD656253B96A244B9BA6A740',
+      from: '62685265805312:0@lid',
+    });
+    expect(fanoutKey).toBe('AC850150CD656253B96A244B9BA6A740|62685265805312@lid');
+    expect(pairwiseResendKey).toBe(fanoutKey);
+    expect(isConsumedSkmsgError('skmsg iteration 7 already consumed (at 8) (keyId=1 msgIter=7 stateIter=8)')).toBe(true);
+    expect(isConsumedSkmsgError('No sender key for status@broadcast::1:0@lid')).toBe(false);
+    expect(isConsumedPairwiseError('Key used already')).toBe(true);
+    expect(isConsumedPairwiseError('No matching session: Key used already; Bad MAC')).toBe(true);
+    expect(isConsumedPairwiseError('Key never filled')).toBe(false);
+    expect(isConsumedPairwiseError('Bad MAC')).toBe(false);
+    expect(
+      incomingDecryptCacheKey(
+        { id: 'M', from: '62685265805312:0@lid' },
+        () => '201097165563@s.whatsapp.net',
+      ),
+    ).toBe('M|201097165563@s.whatsapp.net');
 
     expect(parseGroupParticipant({ jid: '194209881571452:0@lid', type: 'admin' })).toEqual({
       jid: '194209881571452@lid',
