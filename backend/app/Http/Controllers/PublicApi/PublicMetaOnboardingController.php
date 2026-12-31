@@ -5,7 +5,9 @@ namespace App\Http\Controllers\PublicApi;
 use App\Http\Controllers\Controller;
 use App\Models\ApiKey;
 use App\Modules\MetaTest\Models\MetaOnboardingSession;
+use App\Modules\MetaTest\Models\MetaSignupAttempt;
 use App\Modules\MetaTest\Models\MetaTestPhoneNumber;
+use App\Modules\MetaTest\Services\MetaSignupAttemptTracker;
 use App\Modules\MetaTest\Services\MetaTestConnectionManager;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -193,6 +195,67 @@ class PublicMetaOnboardingController extends Controller
         ]);
     }
 
+    public function startAttempt(string $token): JsonResponse
+    {
+        $session = $this->findUsableSession($token);
+        if ($session instanceof JsonResponse) {
+            return $session;
+        }
+
+        $attempt = app(MetaSignupAttemptTracker::class)->start(
+            $session->user_id,
+            MetaSignupAttempt::FLOW_PARTNER_HOSTED,
+            $session->id,
+            ['label' => $session->label]
+        );
+
+        return response()->json([
+            'success' => true,
+            'data' => [
+                'id' => $attempt->id,
+                'status' => $attempt->status,
+                'started_at' => $attempt->started_at,
+            ],
+        ]);
+    }
+
+    public function recordAttemptEvent(Request $request, string $token): JsonResponse
+    {
+        $session = $this->findUsableSession($token);
+        if ($session instanceof JsonResponse) {
+            return $session;
+        }
+
+        $data = $request->validate([
+            'attempt_id' => 'nullable|integer|min:1',
+            'status' => 'required|string|in:cancelled,failed',
+            'event' => 'nullable|string|max:64',
+            'error_message' => 'nullable|string|max:1000',
+            'context' => 'nullable|array',
+        ]);
+
+        $attempt = app(MetaSignupAttemptTracker::class)->clientEvent(
+            $session->user_id,
+            $data['attempt_id'] ?? null,
+            MetaSignupAttempt::FLOW_PARTNER_HOSTED,
+            $data['status'],
+            $session->id,
+            [
+                'event' => $data['event'] ?? null,
+                'error_message' => $data['error_message'] ?? null,
+                'context' => $data['context'] ?? [],
+            ]
+        );
+
+        return response()->json([
+            'success' => true,
+            'data' => [
+                'id' => $attempt->id,
+                'status' => $attempt->status,
+            ],
+        ]);
+    }
+
     /**
      * The hosted page posts Meta's Embedded-Signup result here. We run the
      * same exchange as the in-dashboard callback, under the PARTNER's user
@@ -207,6 +270,7 @@ class PublicMetaOnboardingController extends Controller
 
         $data = $request->validate([
             'code' => 'required|string|max:4096',
+            'attempt_id' => 'nullable|integer|min:1',
             'waba_id' => 'nullable|string|max:64',
             'phone_number_id' => 'nullable|string|max:64',
             'event' => 'nullable|string|max:64',
@@ -214,6 +278,20 @@ class PublicMetaOnboardingController extends Controller
         ]);
 
         $manager = new MetaTestConnectionManager($session->user_id);
+        $tracker = app(MetaSignupAttemptTracker::class);
+        $attempt = $tracker->callbackReceived(
+            $session->user_id,
+            $data['attempt_id'] ?? null,
+            MetaSignupAttempt::FLOW_PARTNER_HOSTED,
+            $session->id,
+            [
+                'event' => $data['event'] ?? null,
+                'onboarding_type' => MetaTestConnectionManager::mapOnboardingType($data['event'] ?? null),
+                'waba_id' => $data['waba_id'] ?? null,
+                'phone_number_id' => $data['phone_number_id'] ?? null,
+                'context' => ['session_info' => $data['session_info'] ?? null],
+            ]
+        );
 
         try {
             $connection = $manager->handleEmbeddedSignupCallback(
@@ -230,6 +308,7 @@ class PublicMetaOnboardingController extends Controller
                 'user_id' => $session->user_id,
                 'error' => $e->getMessage(),
             ]);
+            $tracker->finish($attempt, MetaSignupAttempt::STATUS_FAILED, ['error_message' => $e->getMessage()]);
             $session->update(['status' => MetaOnboardingSession::STATUS_FAILED, 'error_message' => $e->getMessage()]);
 
             return response()->json([
@@ -253,6 +332,13 @@ class PublicMetaOnboardingController extends Controller
         foreach ($phones->whereNull('api_key_id') as $phone) {
             $phone->update(['api_key_id' => $session->api_key_id]);
         }
+
+        $tracker->finish($attempt, MetaSignupAttempt::STATUS_CONNECTED, [
+            'event' => $data['event'] ?? null,
+            'onboarding_type' => $connection->onboarding_type,
+            'waba_id' => $data['waba_id'] ?? ($data['session_info']['waba_id'] ?? null),
+            'phone_number_id' => $primary?->meta_phone_number_id,
+        ]);
 
         $session->update([
             'status' => MetaOnboardingSession::STATUS_COMPLETED,

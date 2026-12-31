@@ -3,9 +3,11 @@
 namespace Tests\Feature\MetaTest;
 
 use App\Models\User;
+use App\Modules\MetaTest\Models\MetaSignupAttempt;
 use App\Modules\MetaTest\Models\MetaTestConnection;
 use App\Modules\MetaTest\Models\MetaTestPhoneNumber;
 use App\Modules\MetaTest\Models\MetaTestWaba;
+use App\Modules\MetaTest\Services\MetaSignupAttemptTracker;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
@@ -132,7 +134,7 @@ class MetaTestEmbeddedSignupTest extends TestCase
         $this->enableMeta();
         $this->fakeSuccessfulExchange();
 
-        $user = User::factory()->create();
+        $user = User::factory()->create(['is_admin' => true]);
 
         $response = $this->actingAs($user, 'sanctum')
             ->postJson('/api/meta-test/embedded-signup/callback', [
@@ -399,5 +401,186 @@ class MetaTestEmbeddedSignupTest extends TestCase
             'user_id' => $user->id,
             'status' => 'disconnected',
         ]);
+    }
+    public function test_signup_attempt_start_and_cancel_endpoints(): void
+    {
+        $this->enableMeta();
+
+        $user = User::factory()->create();
+
+        $start = $this->actingAs($user, 'sanctum')
+            ->postJson('/api/meta-test/signup-attempts/start', ['flow' => 'embedded_signup'])
+            ->assertOk()
+            ->assertJsonPath('success', true)
+            ->assertJsonPath('data.status', MetaSignupAttempt::STATUS_STARTED);
+
+        $attemptId = $start->json('data.id');
+
+        $this->actingAs($user, 'sanctum')
+            ->postJson('/api/meta-test/signup-attempts/event', [
+                'attempt_id' => $attemptId,
+                'status' => 'cancelled',
+                'error_message' => 'cancelled',
+            ])
+            ->assertOk()
+            ->assertJsonPath('data.status', MetaSignupAttempt::STATUS_CANCELLED);
+
+        $this->assertDatabaseHas('meta_signup_attempts', [
+            'id' => $attemptId,
+            'user_id' => $user->id,
+            'flow' => MetaSignupAttempt::FLOW_EMBEDDED_SIGNUP,
+            'status' => MetaSignupAttempt::STATUS_CANCELLED,
+        ]);
+
+        $this->assertNotNull(MetaSignupAttempt::find($attemptId)->finished_at);
+    }
+
+    public function test_embedded_callback_marks_attempt_connected(): void
+    {
+        $this->enableMeta();
+        $this->fakeSuccessfulExchange();
+
+        $user = User::factory()->create();
+        $start = $this->actingAs($user, 'sanctum')
+            ->postJson('/api/meta-test/signup-attempts/start', ['flow' => 'embedded_signup']);
+        $attemptId = $start->json('data.id');
+
+        $this->actingAs($user, 'sanctum')
+            ->postJson('/api/meta-test/embedded-signup/callback', [
+                'code' => 'exchangeable-code',
+                'attempt_id' => $attemptId,
+                'waba_id' => 'waba-1',
+                'phone_number_id' => 'pn-1',
+                'event' => 'FINISH',
+            ])
+            ->assertOk();
+
+        $this->assertDatabaseHas('meta_signup_attempts', [
+            'id' => $attemptId,
+            'user_id' => $user->id,
+            'status' => MetaSignupAttempt::STATUS_CONNECTED,
+            'onboarding_type' => 'cloud_api',
+            'waba_id' => 'waba-1',
+            'phone_number_id' => 'pn-1',
+        ]);
+    }
+
+    public function test_embedded_callback_failure_marks_attempt_failed(): void
+    {
+        $this->enableMeta();
+
+        Http::fake(function () {
+            return Http::response(['error' => ['message' => 'bad code', 'code' => 100]], 400);
+        });
+
+        $user = User::factory()->create();
+        $start = $this->actingAs($user, 'sanctum')
+            ->postJson('/api/meta-test/signup-attempts/start', ['flow' => 'embedded_signup']);
+        $attemptId = $start->json('data.id');
+
+        $this->actingAs($user, 'sanctum')
+            ->postJson('/api/meta-test/embedded-signup/callback', [
+                'code' => 'bad-code',
+                'attempt_id' => $attemptId,
+            ])
+            ->assertStatus(502);
+
+        $this->assertDatabaseHas('meta_signup_attempts', [
+            'id' => $attemptId,
+            'user_id' => $user->id,
+            'status' => MetaSignupAttempt::STATUS_FAILED,
+        ]);
+    }
+
+    public function test_embedded_callback_without_code_or_waba_marks_attempt_failed(): void
+    {
+        $this->enableMeta();
+
+        $user = User::factory()->create();
+        $start = $this->actingAs($user, 'sanctum')
+            ->postJson('/api/meta-test/signup-attempts/start', ['flow' => 'embedded_signup']);
+        $attemptId = $start->json('data.id');
+
+        $this->actingAs($user, 'sanctum')
+            ->postJson('/api/meta-test/embedded-signup/callback', [
+                'attempt_id' => $attemptId,
+            ])
+            ->assertStatus(422);
+
+        $this->assertDatabaseHas('meta_signup_attempts', [
+            'id' => $attemptId,
+            'user_id' => $user->id,
+            'status' => MetaSignupAttempt::STATUS_FAILED,
+        ]);
+    }
+
+    public function test_terminal_attempt_is_not_overwritten_by_late_client_event(): void
+    {
+        $this->enableMeta();
+
+        $user = User::factory()->create();
+        $start = $this->actingAs($user, 'sanctum')
+            ->postJson('/api/meta-test/signup-attempts/start', ['flow' => 'embedded_signup']);
+        $attemptId = $start->json('data.id');
+
+        $this->actingAs($user, 'sanctum')
+            ->postJson('/api/meta-test/signup-attempts/event', [
+                'attempt_id' => $attemptId,
+                'status' => 'cancelled',
+            ])
+            ->assertOk()
+            ->assertJsonPath('data.status', MetaSignupAttempt::STATUS_CANCELLED);
+
+        $this->actingAs($user, 'sanctum')
+            ->postJson('/api/meta-test/signup-attempts/event', [
+                'attempt_id' => $attemptId,
+                'status' => 'failed',
+                'error_message' => 'late network error',
+            ])
+            ->assertOk()
+            ->assertJsonPath('data.status', MetaSignupAttempt::STATUS_CANCELLED);
+    }
+
+    public function test_callback_preserves_context_from_the_start_attempt(): void
+    {
+        $user = User::factory()->create();
+        $tracker = app(MetaSignupAttemptTracker::class);
+        $attempt = $tracker->start(
+            $user->id,
+            MetaSignupAttempt::FLOW_EMBEDDED_SIGNUP,
+            null,
+            ['label' => 'Dashboard signup']
+        );
+
+        $tracker->callbackReceived(
+            $user->id,
+            $attempt->id,
+            MetaSignupAttempt::FLOW_EMBEDDED_SIGNUP,
+            null,
+            ['context' => ['session_info' => ['waba_id' => 'waba-1']]]
+        );
+
+        $context = $attempt->fresh()->context;
+        $this->assertSame('Dashboard signup', $context['label']);
+        $this->assertSame('waba-1', $context['session_info']['waba_id']);
+    }
+
+    public function test_attempt_id_cannot_be_reused_for_a_different_signup_flow(): void
+    {
+        $user = User::factory()->create();
+        $tracker = app(MetaSignupAttemptTracker::class);
+        $attempt = $tracker->start($user->id, MetaSignupAttempt::FLOW_EMBEDDED_SIGNUP);
+
+        $replacement = $tracker->clientEvent(
+            $user->id,
+            $attempt->id,
+            MetaSignupAttempt::FLOW_OAUTH_REDIRECT,
+            MetaSignupAttempt::STATUS_CANCELLED
+        );
+
+        $this->assertNotSame($attempt->id, $replacement->id);
+        $this->assertSame(MetaSignupAttempt::STATUS_STARTED, $attempt->fresh()->status);
+        $this->assertSame(MetaSignupAttempt::FLOW_OAUTH_REDIRECT, $replacement->flow);
+        $this->assertSame(MetaSignupAttempt::STATUS_CANCELLED, $replacement->status);
     }
 }

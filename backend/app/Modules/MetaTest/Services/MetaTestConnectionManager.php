@@ -9,6 +9,7 @@ use App\Modules\MetaTest\Models\MetaTestTemplate;
 use App\Modules\MetaTest\Models\MetaTestWaba;
 use App\Services\PhoneNormalizer;
 use Exception;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
@@ -28,7 +29,7 @@ class MetaTestConnectionManager
     /**
      * Build the OAuth/Embedded Signup URL.
      */
-    public function getAuthUrl(int $userId): array
+    public function getAuthUrl(int $userId, ?int $attemptId = null): array
     {
         $appId = config('meta.app_id');
         $appSecret = config('meta.app_secret');
@@ -38,10 +39,16 @@ class MetaTestConnectionManager
         }
 
         $redirectUri = config('meta.redirect_uri');
-        $state = base64_encode(json_encode([
+        $statePayload = [
             'user_id' => $userId,
             'nonce' => bin2hex(random_bytes(8)),
-        ]));
+        ];
+
+        if ($attemptId) {
+            $statePayload['attempt_id'] = $attemptId;
+        }
+
+        $state = Crypt::encryptString(json_encode($statePayload, JSON_THROW_ON_ERROR));
 
         $scopes = implode(',', config('meta.scopes', [
             'business_management',
@@ -290,6 +297,28 @@ class MetaTestConnectionManager
             Log::warning("MetaTestConnectionManager: long-lived token exchange failed: {$e->getMessage()}");
         }
 
+        // Persist the scopes Meta ACTUALLY granted, not merely the scopes the
+        // integration intended to request. App Review approval does not apply
+        // retroactively to older tokens/configurations, and treating intended
+        // scopes as granted previously hid exactly that mismatch.
+        $grantedScopes = config('meta.scopes');
+        try {
+            $debug = $this->debugToken($accessToken);
+            $actual = data_get($debug, 'data.scopes', data_get($debug, 'scopes', []));
+            if (is_array($actual) && $actual) {
+                $grantedScopes = array_values($actual);
+            }
+            if (!in_array('business_management', $grantedScopes, true)) {
+                Log::warning('meta embedded_signup_scope_missing', [
+                    'user_id' => $userId,
+                    'scope' => 'business_management',
+                    'granted_scopes' => $grantedScopes,
+                ]);
+            }
+        } catch (Exception $e) {
+            Log::warning('MetaTestConnectionManager: token scope inspection failed: ' . $e->getMessage());
+        }
+
         $connection = MetaTestConnection::updateOrCreate(
             ['user_id' => $userId],
             [
@@ -300,7 +329,7 @@ class MetaTestConnectionManager
                 'onboarding_type' => self::mapOnboardingType($event),
                 'signup_event' => $event,
                 'session_info' => $sessionInfo,
-                'scopes' => config('meta.scopes'),
+                'scopes' => $grantedScopes,
                 'error_message' => null,
             ]
         );
@@ -405,7 +434,7 @@ class MetaTestConnectionManager
 
         $webhookSubscribed = false;
 
-        DB::transaction(function () use ($connection, $wabasData, &$webhookSubscribed) {
+        DB::transaction(function () use ($connection, $wabasData, $phoneNumberId, &$webhookSubscribed) {
             foreach ($wabasData as $wabaData) {
                 $waba = MetaTestWaba::updateOrCreate(
                     [

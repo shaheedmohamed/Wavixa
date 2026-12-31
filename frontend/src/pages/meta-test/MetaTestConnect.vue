@@ -399,15 +399,30 @@ async function startConnect() {
 
   if (config.value?.embedded_signup_available) {
     await startEmbeddedSignup();
-  } else if (data.value?.url) {
-    window.location.href = data.value.url;
-  } else {
-    error.value = t('meta.connect.no_url');
+    return;
+  }
+
+  connecting.value = true;
+  try {
+    const res = await metaTest.startConnect();
+    if (res.success && res.data?.url) {
+      window.location.href = res.data.url;
+      return;
+    }
+    error.value = res.message || t('meta.connect.no_url');
+  } catch (e) {
+    error.value = e.data?.message || e.message || t('meta.connect.no_url');
+  } finally {
+    connecting.value = false;
   }
 }
 
 async function startEmbeddedSignup() {
   connecting.value = true;
+
+  const attemptPromise = metaTest.startSignupAttempt({ flow: 'embedded_signup' })
+    .then((res) => res.data?.id || null)
+    .catch(() => null);
 
   let result;
   try {
@@ -420,6 +435,16 @@ async function startEmbeddedSignup() {
     });
   } catch (e) {
     connecting.value = false;
+    const attemptId = await attemptPromise;
+    const outcome = e.code === 'cancelled' ? 'cancelled' : 'failed';
+    metaTest.recordSignupAttemptEvent({
+      attempt_id: attemptId,
+      flow: 'embedded_signup',
+      status: outcome,
+      error_message: e.code || 'meta_signup_aborted',
+      context: { error_code: e.code || 'unknown', events_count: e.events?.length || 0 },
+    }).catch(() => {});
+
     if (e.code === 'cancelled' || e.code === 'popup_blocked') {
       cancelled.value = true;
     } else if (e.code === 'sdk_load_failed') {
@@ -434,10 +459,12 @@ async function startEmbeddedSignup() {
 
   connecting.value = false;
   exchanging.value = true;
+  const attemptId = await attemptPromise;
 
   try {
     const res = await metaTest.embeddedSignupCallback({
       code: result.code,
+      attempt_id: attemptId,
       waba_id: result.sessionInfo?.waba_id || null,
       phone_number_id: result.sessionInfo?.phone_number_id || null,
       event: result.event || null,
@@ -463,6 +490,12 @@ async function startEmbeddedSignup() {
     }
     await refreshConnection();
   } catch (e) {
+    metaTest.recordSignupAttemptEvent({
+      attempt_id: attemptId,
+      flow: 'embedded_signup',
+      status: 'failed',
+      error_message: e.data?.message || e.message || 'callback_network_error',
+    }).catch(() => {});
     error.value = e.data?.message || t('meta.connect.err_generic');
   } finally {
     exchanging.value = false;

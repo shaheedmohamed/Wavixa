@@ -93,12 +93,11 @@ return [
     | app. Set META_EMBEDDED_SIGNUP_FEATURE to an empty string to launch the
     | plain Cloud API flow instead.
     |
-    | sessionInfoVersion '3' enables session logging — Meta posts
-    | WA_EMBEDDED_SIGNUP message events to the spawning window. Required for
-    | WhatsApp Business App onboarding.
+    | Legacy v2/v3 sessionInfoVersion overrides are deprecated. v4 returns
+    | WA_EMBEDDED_SIGNUP session events without this option; keep it empty.
     */
     'embedded_signup_feature' => env('META_EMBEDDED_SIGNUP_FEATURE', 'whatsapp_business_app_onboarding'),
-    'session_info_version' => env('META_SESSION_INFO_VERSION', '3'),
+    'session_info_version' => env('META_SESSION_INFO_VERSION'),
 
     'scopes' => [
         'business_management',

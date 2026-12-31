@@ -103,7 +103,7 @@ class MetaTestMessagingServiceTest extends TestCase
 
     public function test_send_text_message_validates_request(): void
     {
-        $user = User::factory()->create();
+        $user = User::factory()->create(['is_admin' => true]);
 
         $connection = MetaTestConnection::create([
             'user_id' => $user->id,

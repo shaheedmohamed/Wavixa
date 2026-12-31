@@ -52,6 +52,9 @@ logs/
 # Temp / debug artifacts
 backend/public/cb-*
 
+# Standalone project with its own repo
+interview-red-team-ai/
+
 # OS & editor
 .DS_Store
 *.swp

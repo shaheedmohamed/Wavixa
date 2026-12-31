@@ -3,12 +3,15 @@
 namespace App\Modules\MetaTest\Controllers;
 
 use App\Http\Controllers\Controller;
+use App\Modules\MetaTest\Models\MetaSignupAttempt;
 use App\Modules\MetaTest\Models\MetaTestConnection;
+use App\Modules\MetaTest\Services\MetaSignupAttemptTracker;
 use App\Modules\MetaTest\Services\MetaTestConnectionManager;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Log;
 
 class MetaTestConnectController extends Controller
@@ -35,9 +38,107 @@ class MetaTestConnectController extends Controller
     }
 
     /**
+     * Start the legacy OAuth redirect flow. Unlike the GET auth-url prefetch,
+     * this POST is only invoked by an explicit click, so it is a real attempt.
+     */
+    public function startConnect(MetaSignupAttemptTracker $tracker): JsonResponse
+    {
+        $manager = new MetaTestConnectionManager(Auth::id());
+        $attempt = null;
+
+        try {
+            $attempt = $tracker->start(Auth::id(), MetaSignupAttempt::FLOW_OAUTH_REDIRECT);
+            $data = $manager->getAuthUrl(Auth::id(), $attempt->id);
+            $data['attempt_id'] = $attempt->id;
+
+            return response()->json([
+                'success' => true,
+                'data' => $data,
+            ]);
+        } catch (\Throwable $e) {
+            if ($attempt) {
+                try {
+                    $tracker->finish($attempt, MetaSignupAttempt::STATUS_FAILED, [
+                        'error_message' => $e->getMessage(),
+                    ]);
+                } catch (\Throwable $trackingError) {
+                    Log::warning('Meta signup attempt could not be finalized after start failure', [
+                        'attempt_id' => $attempt->id,
+                        'error' => $trackingError->getMessage(),
+                    ]);
+                }
+            }
+
+            Log::error('MetaTestConnectController startConnect failed: ' . $e->getMessage());
+
+            return response()->json([
+                'success' => false,
+                'message' => $e->getMessage(),
+            ], 500);
+        }
+    }
+
+    public function startSignupAttempt(Request $request, MetaSignupAttemptTracker $tracker): JsonResponse
+    {
+        $data = $request->validate([
+            'flow' => 'nullable|string|in:embedded_signup,oauth_redirect',
+            'context' => 'nullable|array',
+        ]);
+
+        $attempt = $tracker->start(
+            Auth::id(),
+            $data['flow'] ?? MetaSignupAttempt::FLOW_EMBEDDED_SIGNUP,
+            null,
+            $data['context'] ?? []
+        );
+
+        return response()->json([
+            'success' => true,
+            'data' => [
+                'id' => $attempt->id,
+                'status' => $attempt->status,
+                'started_at' => $attempt->started_at,
+            ],
+        ]);
+    }
+
+    public function recordSignupAttemptEvent(Request $request, MetaSignupAttemptTracker $tracker): JsonResponse
+    {
+        $data = $request->validate([
+            'attempt_id' => 'nullable|integer|min:1',
+            'flow' => 'nullable|string|in:embedded_signup,oauth_redirect',
+            'status' => 'required|string|in:cancelled,failed',
+            'event' => 'nullable|string|max:64',
+            'error_message' => 'nullable|string|max:1000',
+            'context' => 'nullable|array',
+        ]);
+
+        $attempt = $tracker->clientEvent(
+            Auth::id(),
+            $data['attempt_id'] ?? null,
+            $data['flow'] ?? MetaSignupAttempt::FLOW_EMBEDDED_SIGNUP,
+            $data['status'],
+            null,
+            [
+                'event' => $data['event'] ?? null,
+                'error_message' => $data['error_message'] ?? null,
+                'context' => $data['context'] ?? [],
+            ]
+        );
+
+        return response()->json([
+            'success' => true,
+            'data' => [
+                'id' => $attempt->id,
+                'status' => $attempt->status,
+            ],
+        ]);
+    }
+
+    /**
      * Handle the OAuth/Embedded Signup callback from Meta.
      */
-    public function callback(Request $request): RedirectResponse
+    public function callback(Request $request, MetaSignupAttemptTracker $tracker): RedirectResponse
     {
         $code = $request->input('code');
         $state = $request->input('state');
@@ -46,28 +147,82 @@ class MetaTestConnectController extends Controller
         $wabaId = $request->input('waba_id');
         $phoneNumberId = $request->input('phone_number_id');
 
+        try {
+            $stateData = json_decode(
+                Crypt::decryptString((string) $state),
+                true,
+                512,
+                JSON_THROW_ON_ERROR
+            );
+        } catch (\Throwable) {
+            return redirect('/meta/connect?status=error&message=invalid_state');
+        }
+
+        if (!is_array($stateData) || empty($stateData['user_id'])) {
+            return redirect('/meta/connect?status=error&message=invalid_state');
+        }
+
+        $userId = isset($stateData['user_id']) ? (int) $stateData['user_id'] : null;
+        $attemptId = isset($stateData['attempt_id']) ? (int) $stateData['attempt_id'] : null;
+
         if ($error) {
             Log::warning('Meta Test OAuth denied', ['error' => $error, 'reason' => $errorReason]);
+
+            if ($userId) {
+                $attempt = $tracker->callbackReceived(
+                    $userId,
+                    $attemptId,
+                    MetaSignupAttempt::FLOW_OAUTH_REDIRECT,
+                    null,
+                    ['waba_id' => $wabaId, 'phone_number_id' => $phoneNumberId]
+                );
+                $tracker->finish($attempt, MetaSignupAttempt::STATUS_DENIED, [
+                    'error_message' => $errorReason ?: $error,
+                ]);
+            }
+
             return redirect('/meta/connect?status=denied&message=' . urlencode($error));
         }
 
         if (!$code) {
+            if ($userId) {
+                $attempt = $tracker->callbackReceived(
+                    $userId,
+                    $attemptId,
+                    MetaSignupAttempt::FLOW_OAUTH_REDIRECT,
+                    null,
+                    ['waba_id' => $wabaId, 'phone_number_id' => $phoneNumberId]
+                );
+                $tracker->finish($attempt, MetaSignupAttempt::STATUS_FAILED, ['error_message' => 'missing_code']);
+            }
+
             return redirect('/meta/connect?status=error&message=missing_code');
         }
 
-        $stateData = json_decode(base64_decode($state), true);
-        if (empty($stateData['user_id'])) {
-            return redirect('/meta/connect?status=error&message=invalid_state');
-        }
-
-        $userId = (int) $stateData['user_id'];
         $manager = new MetaTestConnectionManager($userId);
+        $attempt = $tracker->callbackReceived(
+            $userId,
+            $attemptId,
+            MetaSignupAttempt::FLOW_OAUTH_REDIRECT,
+            null,
+            [
+                'waba_id' => $wabaId,
+                'phone_number_id' => $phoneNumberId,
+                'onboarding_type' => MetaTestConnection::ONBOARDING_OAUTH_REDIRECT,
+            ]
+        );
 
         try {
             $connection = $manager->handleCallback($userId, $code, $wabaId, $phoneNumberId);
+            $tracker->finish($attempt, MetaSignupAttempt::STATUS_CONNECTED, [
+                'onboarding_type' => MetaTestConnection::ONBOARDING_OAUTH_REDIRECT,
+                'waba_id' => $wabaId,
+                'phone_number_id' => $phoneNumberId,
+            ]);
 
             return redirect('/meta/connect?status=connected&waba_count=' . $connection->wabas()->count());
         } catch (\Throwable $e) {
+            $tracker->finish($attempt, MetaSignupAttempt::STATUS_FAILED, ['error_message' => $e->getMessage()]);
             Log::error('Meta Test OAuth callback failed: ' . $e->getMessage());
 
             return redirect('/meta/connect?status=error&message=' . urlencode($e->getMessage()));
@@ -102,10 +257,11 @@ class MetaTestConnectController extends Controller
      * WA_EMBEDDED_SIGNUP postMessage events. All Meta calls happen here,
      * server-to-server.
      */
-    public function embeddedSignupCallback(Request $request): JsonResponse
+    public function embeddedSignupCallback(Request $request, MetaSignupAttemptTracker $tracker): JsonResponse
     {
         $data = $request->validate([
             'code' => 'nullable|string|max:4096',
+            'attempt_id' => 'nullable|integer|min:1',
             'waba_id' => 'nullable|string|max:64',
             'phone_number_id' => 'nullable|string|max:64',
             'event' => 'nullable|string|max:64',
@@ -113,11 +269,28 @@ class MetaTestConnectController extends Controller
         ]);
 
         $manager = new MetaTestConnectionManager(Auth::id());
+        $attempt = $tracker->callbackReceived(
+            Auth::id(),
+            $data['attempt_id'] ?? null,
+            MetaSignupAttempt::FLOW_EMBEDDED_SIGNUP,
+            null,
+            [
+                'event' => $data['event'] ?? null,
+                'onboarding_type' => MetaTestConnectionManager::mapOnboardingType($data['event'] ?? null),
+                'waba_id' => $data['waba_id'] ?? null,
+                'phone_number_id' => $data['phone_number_id'] ?? null,
+                'context' => ['session_info' => $data['session_info'] ?? null],
+            ]
+        );
 
         try {
             if (empty($data['code'])) {
                 $wabaId = $data['waba_id'] ?? ($data['session_info']['waba_id'] ?? null);
                 if (empty($wabaId)) {
+                    $tracker->finish($attempt, MetaSignupAttempt::STATUS_FAILED, [
+                        'error_message' => 'Meta did not return an authorization code or WABA id.',
+                    ]);
+
                     return response()->json([
                         'success' => false,
                         'message' => 'Meta did not return an authorization code. Please try connecting again.',
@@ -131,6 +304,14 @@ class MetaTestConnectController extends Controller
                     $data['phone_number_id'] ?? ($data['session_info']['phone_number_id'] ?? null),
                     $data['event'] ?? null
                 );
+
+                $tracker->finish($attempt, MetaSignupAttempt::STATUS_PENDING_META, [
+                    'event' => $data['event'] ?? null,
+                    'onboarding_type' => $connection->onboarding_type,
+                    'waba_id' => $wabaId,
+                    'phone_number_id' => $data['phone_number_id'] ?? ($data['session_info']['phone_number_id'] ?? null),
+                    'error_message' => $connection->error_message,
+                ]);
 
                 return response()->json([
                     'success' => true,
@@ -151,6 +332,13 @@ class MetaTestConnectController extends Controller
                 $data['session_info'] ?? null
             );
 
+            $tracker->finish($attempt, MetaSignupAttempt::STATUS_CONNECTED, [
+                'event' => $data['event'] ?? null,
+                'onboarding_type' => $connection->onboarding_type,
+                'waba_id' => $data['waba_id'] ?? null,
+                'phone_number_id' => $data['phone_number_id'] ?? null,
+            ]);
+
             return response()->json([
                 'success' => true,
                 'data' => [
@@ -164,6 +352,8 @@ class MetaTestConnectController extends Controller
                 ],
             ]);
         } catch (\Throwable $e) {
+            $tracker->finish($attempt, MetaSignupAttempt::STATUS_FAILED, ['error_message' => $e->getMessage()]);
+
             Log::error('meta connection_failed', [
                 'user_id' => Auth::id(),
                 'error' => $e->getMessage(),

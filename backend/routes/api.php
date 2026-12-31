@@ -700,6 +700,8 @@ Route::middleware(['api', HandleCors::class])->group(function () {
     // throttled; only serves signup config + accepts the signup result.
     Route::middleware(['throttle:60,1'])->prefix('public/meta-onboard')->group(function () {
         Route::get('/{token}', [\App\Http\Controllers\PublicApi\PublicMetaOnboardingController::class, 'onboardConfig']);
+        Route::post('/{token}/attempts/start', [\App\Http\Controllers\PublicApi\PublicMetaOnboardingController::class, 'startAttempt']);
+        Route::post('/{token}/attempts/event', [\App\Http\Controllers\PublicApi\PublicMetaOnboardingController::class, 'recordAttemptEvent']);
         Route::post('/{token}/complete', [\App\Http\Controllers\PublicApi\PublicMetaOnboardingController::class, 'onboardComplete']);
     });
 });

@@ -31,6 +31,83 @@
     <meta name="twitter:description" content="Wavixa منصة ربط واتساب API. أرسل رسائل واتساب برمجياً بسهولة، وتحكم في حملاتك، وتواصل مع عملائك تلقائياً." />
     <meta name="twitter:image" content="https://wavixa.net/og-image.png" />
     <meta name="twitter:image:alt" content="Wavixa - ربط واتساب API" />
+    <script>
+      // WhatsApp's in-app browser breaks Meta Embedded Signup/OAuth for some
+      // users. For connect/onboarding links, try to escape to a real browser
+      // immediately; if the OS blocks the automatic jump, show a clear gate.
+      (function () {
+        var path = window.location.pathname || '/';
+        var needsExternal = /^\/meta\/connect(?:\/|$)/.test(path) || /^\/onboard\/meta\//.test(path);
+        if (!needsExternal) return;
+
+        var ua = navigator.userAgent || '';
+        if (!/whatsapp/i.test(ua)) return;
+
+        var suffix = path + (window.location.search || '') + (window.location.hash || '');
+        var httpsUrl = 'https://' + window.location.host + suffix;
+        var android = /android/i.test(ua);
+        var ios = /iPad|iPhone|iPod/.test(ua);
+
+        function androidIntent(withChrome) {
+          return 'intent://' + window.location.host + suffix +
+            '#Intent;scheme=https;action=android.intent.action.VIEW;category=android.intent.category.BROWSABLE;' +
+            (withChrome ? 'package=com.android.chrome;' : '') + 'end';
+        }
+
+        function iosChrome() {
+          return 'googlechromes://' + window.location.host + suffix;
+        }
+
+        function externalUrl() {
+          if (android) return androidIntent(true);
+          if (ios) return iosChrome();
+          return httpsUrl;
+        }
+
+        function showGate() {
+          if (document.getElementById('wx-external-browser-gate')) return;
+          var gate = document.createElement('div');
+          gate.id = 'wx-external-browser-gate';
+          gate.setAttribute('dir', 'rtl');
+          gate.style.cssText = 'position:fixed;inset:0;z-index:100000;background:rgba(2,6,23,.96);color:#fff;display:flex;align-items:center;justify-content:center;padding:22px;font-family:system-ui,-apple-system,Segoe UI,sans-serif;text-align:center;';
+          gate.innerHTML =
+            '<div style="max-width:430px;background:#0f172a;border:1px solid rgba(148,163,184,.25);border-radius:22px;padding:26px;box-shadow:0 20px 60px rgba(0,0,0,.45)">' +
+              '<div style="font-size:22px;font-weight:800;margin-bottom:10px">افتح الرابط في متصفح خارجي</div>' +
+              '<div style="font-size:14px;line-height:1.9;color:#cbd5e1;margin-bottom:18px">ربط Meta لا يعمل بثبات داخل متصفح واتساب. أكمل الخطوة من Chrome أو Safari خارج واتساب.</div>' +
+              '<a id="wx-open-external" href="' + externalUrl().replace(/"/g, '&quot;') + '" style="display:block;background:#059669;color:#fff;text-decoration:none;border-radius:14px;padding:13px 16px;font-weight:800;margin-bottom:10px">افتح في Chrome / المتصفح الخارجي</a>' +
+              (android ? '<a href="' + androidIntent(false).replace(/"/g, '&quot;') + '" style="display:block;background:#1d4ed8;color:#fff;text-decoration:none;border-radius:14px;padding:11px 16px;font-weight:700;margin-bottom:10px">فتح بأي متصفح آخر على Android</a>' : '') +
+              '<button id="wx-copy-link" type="button" style="display:block;width:100%;background:#334155;color:#fff;border:0;border-radius:14px;padding:11px 16px;font-weight:700;margin-bottom:12px">نسخ الرابط</button>' +
+              '<div style="font-size:12px;line-height:1.8;color:#94a3b8">لو لم يفتح تلقائياً: انسخ الرابط ثم افتحه في Chrome أو Safari. على iPhone يمكن أيضاً استخدام زر المشاركة/فتح في Safari.</div>' +
+            '</div>';
+          document.documentElement.appendChild(gate);
+          var copyBtn = document.getElementById('wx-copy-link');
+          if (copyBtn) {
+            copyBtn.onclick = function () {
+              var done = function () { copyBtn.textContent = 'تم نسخ الرابط'; };
+              if (navigator.clipboard && navigator.clipboard.writeText) {
+                navigator.clipboard.writeText(httpsUrl).then(done).catch(done);
+              } else {
+                var input = document.createElement('textarea');
+                input.value = httpsUrl;
+                document.body.appendChild(input);
+                input.select();
+                try { document.execCommand('copy'); } catch (e) {}
+                input.remove();
+                done();
+              }
+            };
+          }
+        }
+
+        // Try the direct escape first. Browsers that require a user gesture
+        // simply stay here, then the gate appears with a tappable button.
+        window.setTimeout(function () {
+          try { window.location.href = externalUrl(); } catch (e) {}
+        }, 80);
+        window.setTimeout(showGate, 1400);
+      })();
+    </script>
+
     <!-- Meta Pixel Code -->
     <script>
       !function(f,b,e,v,n,t,s)

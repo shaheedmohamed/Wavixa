@@ -12,10 +12,13 @@ import { HealthMonitor } from '../../src/monitoring/HealthMonitor.js';
 import { MetricsCollector } from '../../src/monitoring/MetricsCollector.js';
 import {
   bareWireJid,
+  encMediaType,
   incomingDecryptCacheKey,
+  isHostedOrVirtualDevice,
   isConsumedPairwiseError,
   isConsumedSkmsgError,
   parseGroupParticipant,
+  participantListHashV2,
   protocolEditAttribute,
   shouldForceRetrySessionReplace,
   shouldIncludeDeviceIdentityForType,
@@ -179,6 +182,23 @@ describe('Internal REST API & Endpoint Contracts', () => {
       ),
     ).toBe('M|201097165563@s.whatsapp.net');
 
+    expect(encMediaType({ imageMessage: { mimetype: 'image/jpeg' } })).toBe('image');
+    expect(encMediaType({ videoMessage: { mimetype: 'video/mp4' } })).toBe('video');
+    expect(encMediaType({ videoMessage: { gifPlayback: true } })).toBe('gif');
+    expect(encMediaType({ audioMessage: { ptt: true } })).toBe('ptt');
+    expect(encMediaType({ documentMessage: { fileName: 'x.pdf' } })).toBe('document');
+    expect(encMediaType({ viewOnceMessage: { message: { imageMessage: {} } } })).toBe('image');
+    expect(encMediaType({ extendedTextMessage: { text: 'x' } })).toBeUndefined();
+    expect(
+      encMediaType({ extendedTextMessage: { text: 'x', matchedText: 'https://example.com' } }),
+    ).toBe('url');
+
+    expect(participantListHashV2(['222:1@lid', '111:0@lid'])).toBe('2:3C9duKCP');
+    expect(participantListHashV2(['111:0@lid', '222:1@lid'])).toBe('2:3C9duKCP');
+    expect(isHostedOrVirtualDevice('104823458390096:99@hosted.lid')).toBe(true);
+    expect(isHostedOrVirtualDevice('201154465554:99@s.whatsapp.net')).toBe(true);
+    expect(isHostedOrVirtualDevice('215998300987565:0@lid')).toBe(false);
+
     expect(parseGroupParticipant({ jid: '194209881571452:0@lid', type: 'admin' })).toEqual({
       jid: '194209881571452@lid',
       lid: '194209881571452@lid',
@@ -245,6 +265,60 @@ describe('Internal REST API & Endpoint Contracts', () => {
       expect(idempotencyManager.get('sess_ready_1', 'tok_429_test')?.state).toBe('failed');
     } finally {
       activeSessions.delete('sess_ready_1');
+    }
+  });
+
+  it('POST /internal/messages/send separates pre-send transport failures from post-write ones', async () => {
+    const authHeaders = {
+      'Content-Type': 'application/json',
+      Authorization: 'Bearer wavixa-local-api-key-2026',
+    };
+    const makeFake = (sessionId: string, failWith: Error) =>
+      ({
+        sessionId,
+        getState: () => 'READY',
+        getClient: () => ({ seedLidMappings: () => {} }),
+        sendTextMessage: async () => {
+          throw failWith;
+        },
+      }) as unknown as Session;
+
+    // Socket died before the stanza was written (device lookup) — safe to retry.
+    const preSendErr = Object.assign(new Error('Connection was lost'), { preSend: true });
+    activeSessions.set('sess_presend_1', makeFake('sess_presend_1', preSendErr));
+    // Socket died while awaiting the ack — the stanza may have gone out.
+    const postWriteErr = new Error('Connection was lost');
+    activeSessions.set('sess_postwrite_1', makeFake('sess_postwrite_1', postWriteErr));
+
+    try {
+      const pre = await fetch(`${baseUrl}/internal/messages/send`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({
+          sessionId: 'sess_presend_1',
+          to: '201011679726@s.whatsapp.net',
+          message: 'pre-send retryable',
+          clientMessageId: 'tok_presend_1',
+        }),
+      });
+      expect(pre.status).toBe(503);
+      expect((await pre.json()).code).toBe('SESSION_NOT_CONNECTED');
+
+      const post = await fetch(`${baseUrl}/internal/messages/send`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({
+          sessionId: 'sess_postwrite_1',
+          to: '201011679726@s.whatsapp.net',
+          message: 'post-write ambiguous',
+          clientMessageId: 'tok_postwrite_1',
+        }),
+      });
+      expect(post.status).toBe(504);
+      expect((await post.json()).code).toBe('SEND_AMBIGUOUS');
+    } finally {
+      activeSessions.delete('sess_presend_1');
+      activeSessions.delete('sess_postwrite_1');
     }
   });
 });

@@ -101,6 +101,11 @@ onMounted(async () => {
 async function startSignup() {
   error.value = null;
   working.value = true;
+
+  const attemptPromise = api.post(`/public/meta-onboard/${token}/attempts/start`, {})
+    .then((res) => res.data?.id || null)
+    .catch(() => null);
+
   let result2;
   try {
     result2 = await openMetaEmbeddedSignup({
@@ -112,15 +117,26 @@ async function startSignup() {
     });
   } catch (e) {
     working.value = false;
+    const attemptId = await attemptPromise;
+    api.post(`/public/meta-onboard/${token}/attempts/event`, {
+      attempt_id: attemptId,
+      status: e.code === 'cancelled' ? 'cancelled' : 'failed',
+      error_message: e.code || 'meta_signup_aborted',
+      context: { error_code: e.code || 'unknown', events_count: e.events?.length || 0 },
+    }).catch(() => {});
+
     if (e.code !== 'cancelled' && e.code !== 'popup_blocked') {
       error.value = isRTL.value ? 'تعذّر فتح تسجيل Meta — حاول تاني.' : 'Could not open Meta signup — please retry.';
     }
     return;
   }
 
+  const attemptId = await attemptPromise;
+
   try {
     const res = await api.post(`/public/meta-onboard/${token}/complete`, {
       code: result2.code,
+      attempt_id: attemptId,
       waba_id: result2.sessionInfo?.waba_id || null,
       phone_number_id: result2.sessionInfo?.phone_number_id || null,
       event: result2.event || null,
@@ -129,6 +145,11 @@ async function startSignup() {
     result.value = res.data;
     state.value = 'done';
   } catch (e) {
+    api.post(`/public/meta-onboard/${token}/attempts/event`, {
+      attempt_id: attemptId,
+      status: 'failed',
+      error_message: e?.data?.message || 'callback_network_error',
+    }).catch(() => {});
     error.value = e?.data?.message || (isRTL.value ? 'فشل إتمام الربط — حاول تاني.' : 'Connect failed — please retry.');
   } finally {
     working.value = false;

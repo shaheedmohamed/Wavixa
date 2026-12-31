@@ -121,6 +121,7 @@ class MetaTestSellerBotController extends Controller
                 'id' => $s->id,
                 'phone_number_id' => $s->phone_number_id,
                 'is_enabled' => (bool) $s->is_enabled,
+                'bot_mode' => $s->bot_mode ?: 'store',
                 'store_name' => $s->store_name,
                 'store_slug' => $s->store_slug,
                 'phone' => $s->phone ? [
@@ -162,6 +163,7 @@ class MetaTestSellerBotController extends Controller
 
         $data = $request->validate([
             'is_enabled' => 'sometimes|boolean',
+            'bot_mode' => 'sometimes|nullable|string|in:store,platform',
             'phone_number_id' => [
                 'sometimes',
                 'nullable',
@@ -212,6 +214,7 @@ class MetaTestSellerBotController extends Controller
                 'is_active' => (bool) $phone->is_active,
             ] : null,
             'is_enabled' => (bool) $s->is_enabled,
+            'bot_mode' => $s->bot_mode ?: 'store',
             'ai_model' => $s->ai_model,
             'persona' => $s->persona,
             'human_pause_minutes' => $s->human_pause_minutes,

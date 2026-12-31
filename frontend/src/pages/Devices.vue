@@ -262,6 +262,9 @@ export default {
     });
 
     const connectMeta = async () => {
+      let signupAttemptPromise = Promise.resolve(null);
+      let embeddedFlowStarted = false;
+
       try {
         isMetaLoading.value = true;
         error.value = '';
@@ -271,6 +274,11 @@ export default {
         const cfg = cfgRes?.data;
 
         if (cfg?.embedded_signup_available) {
+          embeddedFlowStarted = true;
+          signupAttemptPromise = metaTest.startSignupAttempt({ flow: 'embedded_signup' })
+            .then((res) => res.data?.id || null)
+            .catch(() => null);
+
           const result = await openMetaEmbeddedSignup({
             appId: cfg.app_id,
             apiVersion: cfg.api_version,
@@ -279,8 +287,10 @@ export default {
             sessionInfoVersion: cfg.session_info_version,
           });
 
+          const attemptId = await signupAttemptPromise;
           const res = await metaTest.embeddedSignupCallback({
             code: result.code,
+            attempt_id: attemptId,
             waba_id: result.sessionInfo?.waba_id || null,
             phone_number_id: result.sessionInfo?.phone_number_id || null,
             event: result.event || null,
@@ -296,13 +306,23 @@ export default {
           return;
         }
 
-        const response = await api.get('/meta-test/connect');
+        const response = await metaTest.startConnect();
         if (response.success && response.data?.url) {
           window.location.href = response.data.url;
         } else {
           error.value = response.message || (isRTL.value ? 'لم يتم الحصول على رابط الربط' : 'Failed to get auth URL.');
         }
       } catch (err) {
+        if (embeddedFlowStarted) {
+          const attemptId = await signupAttemptPromise;
+          metaTest.recordSignupAttemptEvent({
+            attempt_id: attemptId,
+            flow: 'embedded_signup',
+            status: err?.code === 'cancelled' ? 'cancelled' : 'failed',
+            error_message: err?.code || err?.data?.message || err?.message || 'meta_connect_failed',
+          }).catch(() => {});
+        }
+
         if (err?.code === 'cancelled' || err?.code === 'popup_blocked') {
           message.value = '';
         } else {

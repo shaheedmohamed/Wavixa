@@ -67,6 +67,19 @@ import { logger } from '../config/Logger.js';
 
 const DEBUG_STANZAS = process.env.ENGINE_DEBUG_STANZAS === '1';
 
+/**
+ * Errors that mean the WhatsApp socket itself is down: the stanza was never
+ * written (or its fate is unknown). These must never be misreported as a
+ * recipient-side condition like "No reachable devices" — the recipient is
+ * fine, the connection blipped.
+ */
+export const isTransportError = (e: unknown): boolean => {
+  const msg = e instanceof Error ? e.message : String(e ?? '');
+  return /Connection Closed|Connection was lost|Connection Terminated|socket not open|write ECANCELED|Stream Errored/i.test(
+    msg,
+  );
+};
+
 const stanzaSummary = (n: BinaryNode): unknown => ({
   tag: n.tag,
   attrs: n.attrs,
@@ -251,6 +264,71 @@ export const isConsumedSkmsgError = (message: unknown): boolean =>
 /** Pairwise message keys are deleted only after a verified successful decrypt. */
 export const isConsumedPairwiseError = (message: unknown): boolean =>
   typeof message === 'string' && message.includes('Key used already');
+
+/** Media type carried on the outer encrypted node, following WA Web's mediaTypeFromProtobuf. */
+export const encMediaType = (message: unknown, depth = 0): string | undefined => {
+  if (!message || typeof message !== 'object' || depth > 10) return undefined;
+  const m = message as Record<string, any>;
+  const wrapped =
+    m.deviceSentMessage ||
+    m.ephemeralMessage ||
+    m.groupMentionedMessage ||
+    m.viewOnceMessageV2Extension ||
+    m.viewOnceMessage ||
+    m.viewOnceMessageV2 ||
+    m.documentWithCaptionMessage ||
+    m.spoilerMessage ||
+    m.botInvokeMessage ||
+    m.associatedChildMessage ||
+    m.pollCreationOptionImageMessage ||
+    m.groupStatusMessageV2 ||
+    m.groupStatusMessage;
+  if (wrapped) return encMediaType(wrapped.message, depth + 1);
+  if (m.imageMessage) return 'image';
+  if (m.stickerMessage) return 'sticker';
+  if (m.documentMessage) return 'document';
+  if (m.audioMessage) return m.audioMessage.ptt ? 'ptt' : 'audio';
+  if (m.videoMessage) return m.videoMessage.gifPlayback ? 'gif' : 'video';
+  if (m.ptvMessage) return 'ptv';
+  if (m.locationMessage) return m.locationMessage.isLive ? 'livelocation' : 'location';
+  if (m.liveLocationMessage) return 'livelocation';
+  if (m.contactMessage) return 'vcard';
+  if (m.contactsArrayMessage) return 'contact_array';
+  if (m.groupInviteMessage || m.eventInviteMessage) return 'url';
+  if (m.extendedTextMessage?.matchedText?.trim?.()) return 'url';
+  return undefined;
+};
+
+const fullDeviceAddress = (jid: string): string | null => {
+  const decoded = jidDecode(jid);
+  if (!decoded) return null;
+  const server = decoded.server === 'c.us' ? 's.whatsapp.net' : decoded.server;
+  return `${decoded.user}.0:${decoded.device ?? 0}@${server}`;
+};
+
+/**
+ * Participant hash WhatsApp servers compare with their own fanout expansion:
+ * version 2, SHA-256 over the sorted full recipient-device addresses, first
+ * 6 bytes. The sending device itself is not a recipient and is not hashed.
+ */
+export const participantListHashV2 = (deviceJids: string[]): string => {
+  const addresses = new Set<string>();
+  for (const jid of deviceJids) {
+    const full = fullDeviceAddress(jid);
+    if (full) addresses.add(full);
+  }
+  const digest = crypto
+    .createHash('sha256')
+    .update(Buffer.from([...addresses].sort().join('')))
+    .digest();
+  return `2:${digest.subarray(0, 6).toString('base64')}`;
+};
+
+/** Hosted device 99 is not a normal companion target for sender-key distribution. */
+export const isHostedOrVirtualDevice = (jid: string): boolean => {
+  const decoded = jidDecode(jid);
+  return !!decoded && ((decoded.device ?? 0) === 99 || decoded.server.startsWith('hosted'));
+};
 
 export function parseGroupParticipant(attrs: Record<string, unknown>): {
   jid: string;
@@ -2263,6 +2341,9 @@ export class WaClient extends EventEmitter {
     }
 
     this.state = 'open';
+    // A fresh socket deserves a fresh device-query state: jids that timed out
+    // while the old socket was dying are perfectly reachable again.
+    this.deadDeviceJids.clear();
     this.emit('open', { id: this.creds.me!.id, lid: this.creds.me?.lid });
 
     // Post-login housekeeping (best-effort; must not block the open event)
@@ -2343,6 +2424,10 @@ export class WaClient extends EventEmitter {
       this.sendNode(node).catch((err) => {
         this.pendingQueries.delete(msgId);
         clearTimeout(timer);
+        // The write itself failed — the node never reached the server. The
+        // send route uses this to tell a safe pre-send retry apart from a
+        // connection loss while awaiting the ack (fate unknown).
+        if (err && typeof err === 'object') (err as { preSend?: boolean }).preSend = true;
         reject(err);
       });
     });
@@ -3644,6 +3729,20 @@ export class WaClient extends EventEmitter {
   // 2026-12-10). Dead jids are cached 10min so they pay one short timeout.
   private deadDeviceJids = new Map<string, number>();
 
+  /**
+   * Remember a jid whose device query timed out so repeated sends don't each
+   * pay the full query timeout. Two guards keep a transient blip from turning
+   * into a blackout: the socket must look healthy (a silent socket makes
+   * EVERY query time out, which used to blacklist whole contact lists for 10
+   * minutes), and the TTL is short — the cache is also cleared on reconnect.
+   */
+  private markDeviceJidDead(jid: string): void {
+    if (!this.isOpen || Date.now() - this.lastDateRecv > KEEP_ALIVE_INTERVAL_MS) {
+      return;
+    }
+    this.deadDeviceJids.set(jid, Date.now() + WaClient.DEVICE_DEAD_TTL_MS);
+  }
+
   private async getDeviceList(jids: string[]): Promise<string[]> {
     const key = jids.slice().sort().join(',');
     const cached = this.deviceListCache.get(key);
@@ -3666,23 +3765,28 @@ export class WaClient extends EventEmitter {
       try {
         deviceJids.push(...(await this.queryDeviceList(chunk, WaClient.DEVICE_LIST_TIMEOUT_MS)));
       } catch (e) {
+        // A dead/closed socket is a transport failure, not "this recipient
+        // has no devices" — surface it so the send reports a retryable
+        // connection error instead of a permanent NO_REACHABLE_DEVICES.
+        if (isTransportError(e)) throw e;
         if (!(e instanceof Error && e.message.includes('timed out'))) {
           logger.warn({ err: e, jids: chunk }, 'device-list usync failed');
           continue;
         }
         if (chunk.length === 1) {
-          this.deadDeviceJids.set(chunk[0]!, now + 10 * 60_000);
+          this.markDeviceJidDead(chunk[0]!);
           continue;
         }
         // Isolate the poison — per-jid queries in parallel; each dead jid
-        // pays ONE short timeout then gets skipped for 10 minutes.
+        // pays ONE short timeout then gets skipped briefly.
         const singles = await Promise.all(
           chunk.map(async (jid) => {
             try {
               return await this.queryDeviceList([jid], WaClient.DEVICE_LIST_SINGLE_TIMEOUT_MS);
             } catch (se) {
+              if (isTransportError(se)) throw se;
               if (se instanceof Error && se.message.includes('timed out')) {
-                this.deadDeviceJids.set(jid, now + 10 * 60_000);
+                this.markDeviceJidDead(jid);
                 logger.warn({ jid }, 'usync devices poison jid isolated');
               }
               return [] as string[];
@@ -4039,7 +4143,8 @@ export class WaClient extends EventEmitter {
     if (jidDecode(destinationJid)?.user === meUser && meLidJid) {
       stanzaTo = meLidJid;
     }
-    let destCounterpart: string | undefined;
+    const destUser = jidDecode(destinationJid)?.user;
+    const isSelfChat = !!destUser && (destUser === meUser || destUser === meLidUser);
     const cachedCounterpart = this.lidToPnCache.get(destinationJid);
     const baseQueries = Array.from(
       new Set([
@@ -4049,77 +4154,130 @@ export class WaClient extends EventEmitter {
         ...(cachedCounterpart ? [cachedCounterpart] : []),
       ]),
     );
-    const [lidMap, ...baseDeviceLists] = await Promise.all([
-      this.resolveLidUsers([destinationJid], 2000).catch(() => new Map<string, string>()),
-      ...baseQueries.map((q) => this.getDeviceList([q]).catch(() => [] as string[])),
-    ]);
-    const deviceQueryJids = [...baseQueries];
-    const deviceSet = new Set<string>();
-    for (const list of baseDeviceLists) {
-      for (const d of list) deviceSet.add(d);
-    }
-    destCounterpart = lidMap.get(destinationJid);
-    if (destCounterpart) {
-      // A migrated account is addressed by its @lid form end-to-end:
-      // stanza `to` AND participant jids must share one identity form,
-      // mixing PN and LID in one stanza gets ack error 400. Self-chat is
-      // the exception — the phone keys "Message yourself" by the PN, so
-      // `to` stays PN while participant device nodes remain @lid.
-      if (!destinationJid.endsWith('@lid') && jidDecode(destinationJid)?.user !== meUser) {
-        stanzaTo = destCounterpart;
+    let destCounterpart: string | undefined;
+    let deviceQueryJids: string[] = [...baseQueries];
+    let meRecipients: string[] = [];
+    let otherRecipients: string[] = [];
+
+    const resolveRecipients = async (): Promise<void> => {
+      const queryJids = [...baseQueries];
+      let lidMap: Map<string, string>;
+      let baseDeviceLists: string[][];
+      try {
+        [lidMap, ...baseDeviceLists] = await Promise.all([
+          this.resolveLidUsers([destinationJid], 2000).catch(() => new Map<string, string>()),
+          ...baseQueries.map((q) => this.getDeviceList([q])),
+        ]);
+      } catch (e) {
+        // Device enumeration died with the socket — nothing was written yet,
+        // so this is a pre-send transport failure (safe to retry), not a
+        // recipient-side "no devices" verdict.
+        if (isTransportError(e)) (e as { preSend?: boolean }).preSend = true;
+        throw e;
       }
-      if (!baseQueries.includes(destCounterpart)) {
-        deviceQueryJids.push(destCounterpart);
-        try {
-          for (const d of await this.getDeviceList([destCounterpart])) deviceSet.add(d);
-        } catch { /* one form failing must not kill the other */ }
+      const deviceSet = new Set<string>();
+      for (const list of baseDeviceLists) {
+        for (const d of list) deviceSet.add(d);
       }
-    }
-    const devices = [...deviceSet];
-    // Fallback migration evidence: when the dedicated `lid` usync dies
-    // mid-flight, the devices response itself can still reveal the migrated
-    // identity — a PN query on a migrated account can answer under its @lid
-    // user node, putting every non-me device in lid form. Treat that as
-    // resolved: prefer lid addressing and seed the cache so later sends
-    // skip the dead query entirely.
-    if (!destCounterpart && !destinationJid.endsWith('@lid')) {
-      const nonMe = devices.filter((d) => {
-        const dd = jidDecode(d);
-        if (!dd) return false;
-        return dd.user !== meUser && dd.user !== meLidUser;
-      });
-      const isLidForm = (d: string) => {
-        const s = d.split('@')[1] || '';
-        return s === 'lid' || s === 'hosted.lid';
-      };
-      if (nonMe.length && nonMe.every(isLidForm)) {
-        const lidUser = jidDecode(nonMe[0])!.user;
-        destCounterpart = jidEncode(lidUser, 'lid');
-        stanzaTo = destCounterpart;
-        this.lidToPnCache.set(destinationJid, destCounterpart);
-        this.lidToPnCache.set(destCounterpart, destinationJid);
+      let counterpart = lidMap.get(destinationJid);
+      if (counterpart) {
+        // A migrated account is addressed by its @lid form end-to-end:
+        // stanza `to` AND participant jids must share one identity form,
+        // mixing PN and LID in one stanza gets ack error 400. Self-chat is
+        // the exception — the phone keys "Message yourself" by the PN, so
+        // `to` stays PN while participant device nodes remain @lid.
+        if (!destinationJid.endsWith('@lid') && jidDecode(destinationJid)?.user !== meUser) {
+          stanzaTo = counterpart;
+        }
+        if (!baseQueries.includes(counterpart)) {
+          queryJids.push(counterpart);
+          try {
+            for (const d of await this.getDeviceList([counterpart])) deviceSet.add(d);
+          } catch (e) {
+            // Only a transport failure aborts the send; one failing identity
+            // form must not kill the other.
+            if (isTransportError(e)) {
+              (e as { preSend?: boolean }).preSend = true;
+              throw e;
+            }
+          }
+        }
       }
-    }
-    // Exactly one address form per account in <participants>: a stanza
-    // listing the same device under BOTH its PN and LID jid is rejected
-    // (ack error 400). LID-migrated accounts take the @lid form (their
-    // signal sessions live there), everyone else keeps PN. A destination
-    // already in @lid form IS migrated by definition — resolveLidUsers
-    // returns no PN counterpart for privacy-hidden accounts, and without
-    // this clause their lid-form devices all get filtered out below, so
-    // the stanza goes to our own devices only and the customer receives
-    // nothing while everything reports success.
-    const destIsLidMigrated = !!destCounterpart || destinationJid.endsWith('@lid');
-    const meIsLidMigrated = !!meLidUser;
-    const meRecipients: string[] = [];
-    const otherRecipients: string[] = [];
-    for (const dJid of devices) {
-      const d = jidDecode(dJid)!;
-      const isMe = d.user === meUser || d.user === meLidUser;
-      const isLidForm = d.server === 'lid' || d.server === 'hosted.lid';
-      const preferLid = isMe ? meIsLidMigrated : destIsLidMigrated;
-      if (preferLid !== isLidForm) continue;
-      (isMe ? meRecipients : otherRecipients).push(dJid);
+      const devices = [...deviceSet];
+      // Fallback migration evidence: when the dedicated `lid` usync dies
+      // mid-flight, the devices response itself can still reveal the migrated
+      // identity — a PN query on a migrated account can answer under its @lid
+      // user node, putting every non-me device in lid form. Treat that as
+      // resolved: prefer lid addressing and seed the cache so later sends
+      // skip the dead query entirely.
+      if (!counterpart && !destinationJid.endsWith('@lid')) {
+        const nonMe = devices.filter((d) => {
+          const dd = jidDecode(d);
+          if (!dd) return false;
+          return dd.user !== meUser && dd.user !== meLidUser;
+        });
+        const isLidForm = (d: string) => {
+          const s = d.split('@')[1] || '';
+          return s === 'lid' || s === 'hosted.lid';
+        };
+        if (nonMe.length && nonMe.every(isLidForm)) {
+          const lidUser = jidDecode(nonMe[0])!.user;
+          counterpart = jidEncode(lidUser, 'lid');
+          stanzaTo = counterpart;
+          this.lidToPnCache.set(destinationJid, counterpart);
+          this.lidToPnCache.set(counterpart, destinationJid);
+        }
+      }
+      // Exactly one address form per account in <participants>: a stanza
+      // listing the same device under BOTH its PN and LID jid is rejected
+      // (ack error 400). LID-migrated accounts take the @lid form (their
+      // signal sessions live there), everyone else keeps PN. A destination
+      // already in @lid form IS migrated by definition — resolveLidUsers
+      // returns no PN counterpart for privacy-hidden accounts, and without
+      // this clause their lid-form devices all get filtered out below, so
+      // the stanza goes to our own devices only and the customer receives
+      // nothing while everything reports success.
+      const destIsLidMigrated = !!counterpart || destinationJid.endsWith('@lid');
+      const meIsLidMigrated = !!meLidUser;
+      const me: string[] = [];
+      const other: string[] = [];
+      for (const dJid of devices) {
+        const d = jidDecode(dJid)!;
+        const isMe = d.user === meUser || d.user === meLidUser;
+        const isLidForm = d.server === 'lid' || d.server === 'hosted.lid';
+        const preferLid = isMe ? meIsLidMigrated : destIsLidMigrated;
+        if (preferLid !== isLidForm) continue;
+        (isMe ? me : other).push(dJid);
+      }
+      destCounterpart = counterpart;
+      deviceQueryJids = queryJids;
+      meRecipients = me;
+      otherRecipients = other;
+    };
+
+    await resolveRecipients();
+    // An empty device list on a healthy socket is usually a usync hiccup or a
+    // stale dead-jid entry — retrying once after dropping the caches spares
+    // the agent a manual retry on a contact that is perfectly reachable.
+    if (!otherRecipients.length && !isSelfChat) {
+      for (const q of [...baseQueries, ...(destCounterpart ? [destCounterpart] : [])]) {
+        this.deadDeviceJids.delete(q);
+      }
+      this.deviceListCache.clear();
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      await resolveRecipients();
+      if (!otherRecipients.length) {
+        logger.warn(
+          {
+            destinationJid,
+            deviceQueryJids,
+            destCounterpart,
+            meRecipients,
+            deadJids: [...this.deadDeviceJids.keys()].slice(0, 10),
+          },
+          'no reachable devices for recipient after re-query',
+        );
+      }
     }
 
     // usync does not enumerate own-account devices, so the own-device query
@@ -4129,8 +4287,6 @@ export class WaClient extends EventEmitter {
     // WhatsApp app. Without it the stanza syncs only to companions (us) and
     // the primary never renders the message (2026-12-08: "الرسايل مش موجوده
     // على الواتس العادى" on a LID-migrated session).
-    const destUser = jidDecode(destinationJid)?.user;
-    const isSelfChat = !!destUser && (destUser === meUser || destUser === meLidUser);
     const selfPrimary = meLidUser
       ? jidEncode(meLidUser, 'lid', 0)
       : jidEncode(meUser, 's.whatsapp.net', 0);
@@ -4537,6 +4693,15 @@ export class WaClient extends EventEmitter {
       // Up to 5 account jids mentioned in this status (WhatsApp's picker
       // cap — WASmaxStatusPublishPostBroadcastStatusRPC REPEATED_CHILD 1..5).
       mentions?: string[];
+      // Wire privacy mode: contacts / allowlist / denylist / customlist / closefriends.
+      statusSetting?: string;
+      // Temporary internal A/B probe knobs used while diagnosing status fanout.
+      wireTest?: {
+        omitPhash?: boolean;
+        omitAddressingMode?: boolean;
+        omitMeta?: boolean;
+        omitMediaType?: boolean;
+      };
     },
   ): Promise<{ id: string }> {
     if (!this.creds.me) {
@@ -4633,7 +4798,9 @@ export class WaClient extends EventEmitter {
     // key-memory because the server fans those out by group membership;
     // statuses have no server-side roster, so there is no shortcut here.
     const distributedTo = state.distributedTo || {};
-    const targets = [...deviceJids].filter((d) => !d.endsWith(':99@s.whatsapp.net'));
+    const targets = [...deviceJids].filter(
+      (d) => d !== senderIdentity && !isHostedOrVirtualDevice(d),
+    );
     const participantNodes: BinaryNode[] = [];
     const distributedNow: string[] = [];
     let includeDeviceIdentity = false;
@@ -4681,22 +4848,40 @@ export class WaClient extends EventEmitter {
     if (participantNodes.length) {
       content.push({ tag: 'participants', attrs: {}, content: participantNodes });
     }
-    if (mentions.length) {
-      // WASmaxStatusPublishPostBroadcastStatusRPC —
-      // <meta><mentioned_users><to jid/>…</mentioned_users></meta>
+    const statusSetting = ['contacts', 'allowlist', 'denylist', 'customlist', 'closefriends'].includes(
+      String(opts.statusSetting || ''),
+    )
+      ? String(opts.statusSetting)
+      : 'contacts';
+    // WASmaxStatusPublishPostBroadcastStatusRPC — the status privacy mode is
+    // part of the publish envelope, not just a local composer preference.
+    // Without it the server can ack the broadcast but not treat it as a
+    // visible status update.
+    if (!opts.wireTest?.omitMeta) {
       content.push({
         tag: 'meta',
-        attrs: {},
-        content: [
-          {
-            tag: 'mentioned_users',
-            attrs: {},
-            content: mentions.map((j) => ({ tag: 'to', attrs: { jid: j } })),
-          },
-        ],
+        attrs: { status_setting: statusSetting, session_scope: 'status' },
+        content: mentions.length
+          ? [
+              {
+                tag: 'mentioned_users',
+                attrs: {},
+                content: mentions.map((j) => ({ tag: 'to', attrs: { jid: j } })),
+              },
+            ]
+          : undefined,
       });
     }
-    content.push({ tag: 'enc', attrs: { v: '2', type: 'skmsg' }, content: ciphertext });
+    const mediaType = encMediaType(message);
+    content.push({
+      tag: 'enc',
+      attrs: {
+        v: '2',
+        type: 'skmsg',
+        ...(mediaType && !opts.wireTest?.omitMediaType ? { mediatype: mediaType } : {}),
+      },
+      content: ciphertext,
+    });
     if (includeDeviceIdentity && this.creds.account) {
       const account = { ...(this.creds.account as Record<string, unknown>) };
       if (!account.accountSignatureKey || !(account.accountSignatureKey as Buffer).length) {
@@ -4709,6 +4894,8 @@ export class WaClient extends EventEmitter {
       });
     }
 
+    const phash = participantListHashV2(targets);
+    const lidAddressed = targets.length > 0 && targets.every((d) => d.endsWith('@lid'));
     const stanza: BinaryNode = {
       tag: 'message',
       attrs: {
@@ -4717,6 +4904,8 @@ export class WaClient extends EventEmitter {
         type:
           opts.stanzaType ??
           (message.conversation || message.extendedTextMessage ? 'text' : 'media'),
+        ...(opts.wireTest?.omitPhash ? {} : { phash }),
+        ...(lidAddressed && !opts.wireTest?.omitAddressingMode ? { addressing_mode: 'lid' } : {}),
       },
       content,
     };
@@ -4727,10 +4916,16 @@ export class WaClient extends EventEmitter {
         devices: deviceJids.size,
         skdmTargets: targets.length,
         senderIdentity,
+        mediaType,
+        phash,
+        lidAddressed,
+        statusSetting,
+        stanzaBytes: this.encoder.encode(stanza).length,
       },
       'outgoing status stanza',
     );
-    await this.query(stanza, 25_000);
+    const statusAck = await this.query(stanza, 25_000);
+    logger.info({ msgId, ackAttrs: statusAck.attrs }, 'status server ack');
     // Mark the SKDM delivered only after the server acked the stanza —
     // same burn-guard as group sends.
     if (distributedNow.length) {
@@ -4786,6 +4981,13 @@ export class WaClient extends EventEmitter {
       font?: number;
       statusJidList: string[];
       mentions?: string[];
+      statusSetting?: string;
+      wireTest?: {
+        omitPhash?: boolean;
+        omitAddressingMode?: boolean;
+        omitMeta?: boolean;
+        omitMediaType?: boolean;
+      };
     },
   ): Promise<{ id: string }> {
     const waType: MediaType =
@@ -4864,6 +5066,8 @@ export class WaClient extends EventEmitter {
       statusJidList: opts.statusJidList,
       stanzaType: 'media',
       mentions: opts.mentions,
+      statusSetting: opts.statusSetting,
+      wireTest: opts.wireTest,
     });
   }
 
@@ -5229,6 +5433,8 @@ export class WaClient extends EventEmitter {
   private static readonly DEVICE_LIST_TIMEOUT_MS = 15_000;
   private static readonly DEVICE_LIST_SINGLE_TIMEOUT_MS = 10_000;
   private static readonly DEVICE_LIST_CHUNK = 15;
+  /** How long a timed-out device query keeps a jid out of usync batches. */
+  private static readonly DEVICE_DEAD_TTL_MS = 60_000;
 
   /**
    * Presence updates: 'composing'/'paused' are per-chat chatstate stanzas,

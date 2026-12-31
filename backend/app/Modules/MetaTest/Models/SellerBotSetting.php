@@ -8,12 +8,16 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class SellerBotSetting extends Model
 {
+    public const MODE_STORE = 'store';
+    public const MODE_PLATFORM = 'platform';
+
     protected $table = 'seller_bot_settings';
 
     protected $fillable = [
         'user_id',
         'phone_number_id',
         'is_enabled',
+        'bot_mode',
         'ai_model',
         'persona',
         'store_base_url',

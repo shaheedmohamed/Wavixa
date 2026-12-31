@@ -23,6 +23,18 @@ class MetaTestService {
     return api.get(`${BASE}/connect`);
   }
 
+  startConnect() {
+    return api.post(`${BASE}/connect/start`, {});
+  }
+
+  startSignupAttempt(payload = {}) {
+    return api.post(`${BASE}/signup-attempts/start`, payload);
+  }
+
+  recordSignupAttemptEvent(payload) {
+    return api.post(`${BASE}/signup-attempts/event`, payload);
+  }
+
   embeddedSignupConfig() {
     return api.get(`${BASE}/embedded-signup/config`);
   }

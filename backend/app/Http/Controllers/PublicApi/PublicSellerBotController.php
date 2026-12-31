@@ -109,6 +109,7 @@ class PublicSellerBotController extends Controller
                 'is_active' => (bool) $s->phone->is_active,
             ] : null,
             'is_enabled' => (bool) $s->is_enabled,
+            'bot_mode' => $s->bot_mode ?: 'store',
             'ai_model' => $s->ai_model,
             'persona' => $s->persona,
             'human_pause_minutes' => $s->human_pause_minutes,
@@ -187,6 +188,7 @@ class PublicSellerBotController extends Controller
                         'id' => $s->id,
                         'phone_number_id' => $s->phone_number_id,
                         'is_enabled' => (bool) $s->is_enabled,
+                        'bot_mode' => $s->bot_mode ?: 'store',
                         'store_name' => $s->store_name,
                         'store_slug' => $s->store_slug,
                         'phone' => $s->phone ? $this->serializePhone($s->phone) : null,
@@ -238,6 +240,7 @@ class PublicSellerBotController extends Controller
 
         $data = $request->validate([
             'is_enabled' => 'sometimes|boolean',
+            'bot_mode' => 'sometimes|nullable|string|in:store,platform',
             'ai_model' => 'sometimes|nullable|string|max:120',
             'persona' => 'sometimes|nullable|string|max:2000',
             'human_pause_minutes' => 'sometimes|integer|min:1|max:1440',

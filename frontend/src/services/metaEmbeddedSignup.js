@@ -77,7 +77,7 @@ export function loadFacebookSdk(appId, apiVersion, configId) {
  *   no_code              flow finished but Meta returned no code
  *   meta_flow_error      the Embedded Signup flow itself reported ERROR
  */
-export function openMetaEmbeddedSignup({ appId, apiVersion, configId, featureType, sessionInfoVersion, onSessionEvent } = {}) {
+export function openMetaEmbeddedSignup({ appId, apiVersion, configId, featureType, onSessionEvent } = {}) {
   return loadFacebookSdk(appId, apiVersion, configId).then((FB) => new Promise((resolve, reject) => {
     const events = [];
     let lastSessionInfo = null;
@@ -178,7 +178,10 @@ export function openMetaEmbeddedSignup({ appId, apiVersion, configId, featureTyp
       extras: {
         setup: {},
         ...(featureType ? { featureType } : {}),
-        ...(sessionInfoVersion ? { sessionInfoVersion } : {}),
+        // v4 configurations return version-3 session info without the legacy
+        // sessionInfoVersion override. Meta deprecated the v2/v3 flows in
+        // October 2026, and sending the old override can break the popup in
+        // embedded/mobile browsers before any callback reaches our backend.
       },
     });
   }));

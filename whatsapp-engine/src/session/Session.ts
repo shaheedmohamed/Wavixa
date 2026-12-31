@@ -883,7 +883,18 @@ export class Session {
    */
   public async sendStatusMessage(
     message: Record<string, unknown>,
-    opts: { statusJidList: string[]; stanzaType?: 'text' | 'media'; mentions?: string[] },
+    opts: {
+      statusJidList: string[];
+      stanzaType?: 'text' | 'media';
+      mentions?: string[];
+      statusSetting?: string;
+      wireTest?: {
+        omitPhash?: boolean;
+        omitAddressingMode?: boolean;
+        omitMeta?: boolean;
+        omitMediaType?: boolean;
+      };
+    },
   ): Promise<{ id: string }> {
     const state = this.stateMachine.getState();
     if (state !== 'READY' && state !== 'CONNECTED') {
@@ -908,6 +919,13 @@ export class Session {
     font?: number;
     statusJidList: string[];
     mentions?: string[];
+    statusSetting?: string;
+    wireTest?: {
+      omitPhash?: boolean;
+      omitAddressingMode?: boolean;
+      omitMeta?: boolean;
+      omitMediaType?: boolean;
+    };
   }): Promise<{ id: string }> {
     const state = this.stateMachine.getState();
     if (state !== 'READY' && state !== 'CONNECTED') {

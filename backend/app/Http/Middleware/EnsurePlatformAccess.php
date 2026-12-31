@@ -10,6 +10,8 @@ use Symfony\Component\HttpFoundation\Response;
 class EnsurePlatformAccess
 {
     private const META_CONNECTION_WRITE_PATTERNS = [
+        '#^api/meta-test/connect/start$#',
+        '#^api/meta-test/signup-attempts/(start|event)$#',
         '#^api/meta-test/disconnect$#',
         '#^api/meta-test/accounts/sync$#',
         '#^api/meta-test/embedded-signup/callback$#',

@@ -1187,7 +1187,28 @@ export function createRoutes(deps: RouteDependencies): express.Router {
       const errMsg = err instanceof Error ? err.message : 'Message send failed';
       let code = 'SEND_FAILED';
       let httpStatus = 500;
-      if (/No reachable devices|No devices found/i.test(errMsg)) {
+      const transportDown = /Connection Closed|socket not open|Connection Terminated|Connection was lost|write ECANCELED/i.test(
+        errMsg,
+      );
+      const preSend = (err as { preSend?: boolean })?.preSend === true;
+      if (transportDown && preSend) {
+        // The socket died BEFORE the stanza was written (device lookup, or
+        // the write itself) — nothing reached WhatsApp, so the caller may
+        // retry the same row/key safely once the session reconnects.
+        code = 'SESSION_NOT_CONNECTED';
+        httpStatus = 503;
+      } else if (transportDown) {
+        // The stanza was already written when the socket dropped — its fate
+        // is unknown (ack never arrived). Never let the caller treat this as
+        // a clean failure and re-send blindly: it must reconcile first.
+        code = 'SEND_AMBIGUOUS';
+        httpStatus = 504;
+      } else if (/Session is not connected|session not live/i.test(errMsg)) {
+        // The session flipped to CONNECTING/RECONNECTING between the entry
+        // check and the dispatch — again nothing was sent.
+        code = 'SESSION_NOT_CONNECTED';
+        httpStatus = 503;
+      } else if (/No reachable devices|No devices found/i.test(errMsg)) {
         code = 'NO_REACHABLE_DEVICES';
         httpStatus = 422;
       } else if (/Failed to encrypt/i.test(errMsg)) {
@@ -1199,9 +1220,6 @@ export function createRoutes(deps: RouteDependencies): express.Router {
       } else if (/timed out/i.test(errMsg)) {
         code = 'ENGINE_TIMEOUT';
         httpStatus = 504;
-      } else if (/Connection Closed|socket not open|Connection Terminated|Connection was lost/i.test(errMsg)) {
-        code = 'CONNECTION_LOST';
-        httpStatus = 503;
       }
       res.status(httpStatus).json({
         success: false,
@@ -2149,6 +2167,12 @@ export function createRoutes(deps: RouteDependencies): express.Router {
     const mentions = Array.isArray(req.body.mentions)
       ? req.body.mentions.map(String).filter(Boolean).slice(0, 5)
       : [];
+    const statusSetting = typeof req.body.statusSetting === 'string'
+      ? req.body.statusSetting
+      : undefined;
+    const wireTest = req.body.wireTest && typeof req.body.wireTest === 'object'
+      ? req.body.wireTest
+      : undefined;
     const session = activeSessions.get(sessionId);
     const sessionState = session?.getState();
     if (!session || !session.getClient() || (sessionState !== 'READY' && sessionState !== 'CONNECTED')) {
@@ -2205,6 +2229,8 @@ export function createRoutes(deps: RouteDependencies): express.Router {
           statusJidList,
           stanzaType: 'text',
           mentions,
+          statusSetting,
+          wireTest,
         });
       } else {
         const localFilePath =
@@ -2239,6 +2265,8 @@ export function createRoutes(deps: RouteDependencies): express.Router {
           font: typeof req.body.font === 'number' ? req.body.font : undefined,
           statusJidList,
           mentions,
+          statusSetting,
+          wireTest,
         });
       }
       res.json({ success: true, messageId: result.id });

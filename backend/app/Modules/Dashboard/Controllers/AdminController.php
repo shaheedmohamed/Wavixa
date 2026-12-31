@@ -30,6 +30,7 @@ use App\Models\TelegramMessage;
 use App\Models\TelegramCampaign;
 use App\Jobs\SendWhatsAppMessageJob;
 use App\Services\PhoneNormalizer;
+use App\Services\MetaOfficialStatusService;
 use App\Services\ActivityLogger;
 use App\Services\RealTimeEventLogger;
 use Illuminate\Http\Request;
@@ -214,6 +215,7 @@ class AdminController extends Controller
     public function users(Request $request)
     {
         try {
+            $metaStatusService = app(MetaOfficialStatusService::class);
             $query = User::withCount(['whatsappSessions', 'apiKeys', 'subscriptions', 'messages'])
                 ->with(['activeSubscription.plan']);
 
@@ -247,6 +249,10 @@ class AdminController extends Controller
                 }
             }
 
+            if ($request->filled('meta_status')) {
+                $metaStatusService->applyStatusFilter($query, (string) $request->input('meta_status'));
+            }
+
             // Sorting
             $sortBy = $request->input('sort_by', 'created_at');
             $sortOrder = $request->input('sort_order', 'desc');
@@ -259,14 +265,21 @@ class AdminController extends Controller
             }
 
             $users = $query->paginate($request->input('per_page', 15));
+            $metaStates = $metaStatusService->statesForUsers($users->getCollection()->pluck('id')->all());
 
-            $users->getCollection()->each(function (User $user) {
+            $users->getCollection()->each(function (User $user) use ($metaStates) {
                 $this->enrichUserPhoneVerification($user);
+                $user->setAttribute('meta_official', $metaStates[$user->id] ?? [
+                    'state' => 'not_attempted',
+                    'registered' => false,
+                    'attempted' => false,
+                ]);
             });
 
             return response()->json([
                 'success' => true,
                 'data' => $users,
+                'meta_stats' => $metaStatusService->summaryCounts(),
             ]);
         } catch (\Exception $e) {
             return response()->json([
@@ -317,6 +330,13 @@ class AdminController extends Controller
                 $user->last_os = $latestLogin->os ?? $user->last_os;
             }
 
+            $metaStatusService = app(MetaOfficialStatusService::class);
+            $metaOfficial = $metaStatusService->statesForUsers([$id])[$id] ?? [
+                'state' => 'not_attempted',
+                'registered' => false,
+                'attempted' => false,
+            ];
+
             // Additional stats
             $stats = [
                 'total_messages_sent' => WhatsAppMessage::where('user_id', $id)->whereIn('status', ['sent', 'delivered', 'read'])->count(),
@@ -326,6 +346,8 @@ class AdminController extends Controller
                 'total_api_calls' => ApiLog::whereHas('apiKey', function ($q) use ($id) {
                     $q->where('user_id', $id);
                 })->count(),
+                'total_transactions' => Transaction::where('user_id', $id)->count(),
+                'total_subscriptions' => Subscription::where('user_id', $id)->count(),
             ];
 
             return response()->json([
@@ -333,6 +355,7 @@ class AdminController extends Controller
                 'data' => [
                     'user' => $user,
                     'stats' => $stats,
+                    'meta_official' => $metaOfficial,
                 ],
             ]);
         } catch (\Exception $e) {

@@ -49,6 +49,11 @@ Route::middleware(['meta-test', 'auth:sanctum', 'platform-access'])
 
         // Connection / Embedded Signup
         Route::get('/connect', [MetaTestConnectController::class, 'authUrl']);
+        Route::post('/connect/start', [MetaTestConnectController::class, 'startConnect']);
+        Route::post('/signup-attempts/start', [MetaTestConnectController::class, 'startSignupAttempt'])
+            ->middleware('throttle:20,1');
+        Route::post('/signup-attempts/event', [MetaTestConnectController::class, 'recordSignupAttemptEvent'])
+            ->middleware('throttle:30,1');
         Route::post('/disconnect', [MetaTestConnectController::class, 'disconnect']);
 
         // JavaScript SDK Embedded Signup (supports WhatsApp Business App

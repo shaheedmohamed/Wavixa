@@ -60,6 +60,15 @@ class ProcessSellerBotMessageJob implements ShouldQueue
         // real peer (the `to` field) and never reply to ourselves.
         $ownDigits = preg_replace('/\D/', '', (string) $session->phone_number);
         if ($ownDigits !== '' && $peer === $ownDigits) {
+            // Defensive anti-loop: if Meta ever echoes a Cloud-API send back,
+            // it is already represented by our outgoing row and must not be
+            // mistaken for a human typing in the Business app.
+            $echoWamid = trim((string) ($incoming->meta_message_id ?? ($incoming->raw_payload['id'] ?? '')));
+            if ($echoWamid !== '' && MetaTestMessage::where('meta_message_id', $echoWamid)
+                ->where('direction', MetaTestMessage::DIRECTION_OUTGOING)
+                ->exists()) {
+                return;
+            }
             $this->handleOwnerEcho($session->id, $settings, $incoming);
             return;
         }
@@ -186,7 +195,12 @@ class ProcessSellerBotMessageJob implements ShouldQueue
                     if ($txt === '') {
                         $loc = is_array($m->raw_payload) ? ($m->raw_payload['location'] ?? null) : null;
                         $txt = match ($m->message_type) {
-                            'image' => '[صورة مرسلة]',
+                            'image' => (function () use ($bot, $m) {
+                                $t = $bot->describeImageMessage($m);
+                                return $t !== null && trim($t) !== ''
+                                    ? '[صورة/سكرينشوت — وصف/OCR]: ' . $t
+                                    : '[صورة مرسلة]';
+                            })(),
                             'video' => '[فيديو مرسل]',
                             'audio', 'voice', 'ptt' => (function () use ($bot, $m) {
                                 $t = $bot->transcribeVoiceMessage($m);
@@ -277,6 +291,15 @@ class ProcessSellerBotMessageJob implements ShouldQueue
         if (SellerBotService::isDotResumeText($body) || SellerBotService::isBotResumeText($body)) {
             unset($mem['paused_by']);
             $state->update(['ai_disabled_until' => null, 'memory' => $mem]);
+            return;
+        }
+
+        // Platform-service mode (Wavixa's own sales line) must ignore the
+        // WhatsApp Business app's automatic greeting — otherwise every CTWA
+        // lead gets parked before the bot can answer. But a REAL owner/agent
+        // echo is still a human takeover and must pause the bot normally.
+        if ((string) ($settings->bot_mode ?? '') === SellerBotSetting::MODE_PLATFORM
+            && SellerBotService::isAutomatedBusinessAppGreeting($body)) {
             return;
         }
 
